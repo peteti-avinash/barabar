@@ -68,4 +68,4 @@ Phones must keep agreeing with each other, so don't change how `core.js` merges 
 
 ## Licence
 
-[MIT](LICENSE). QR codes are made with [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, also MIT. Built with the help of Claude, an AI assistant.
+[MIT](LICENSE). QR codes are made with [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, also MIT.
