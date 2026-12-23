@@ -34,8 +34,9 @@ export const getGroup = (id) => read((s) => s.get(id));
 /**
  * Reads the group and saves what `change` makes of it, as one step, so that
  * two open tabs can't overwrite each other. Resolves once it is on disk.
+ * `quiet` leaves other tabs alone, for things they don't show.
  */
-export async function changeGroup(id, change) {
+export async function changeGroup(id, change, { quiet = false } = {}) {
   const db = await open();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('groups', 'readwrite', { durability: 'strict' });
@@ -53,7 +54,7 @@ export async function changeGroup(id, change) {
       }
     };
     tx.oncomplete = () => {
-      channel?.postMessage(id);
+      if (!quiet) channel?.postMessage(id);
       resolve(saved);
     };
     tx.onabort = tx.onerror = () => reject(tx.error ?? new Error('Could not save'));

@@ -123,6 +123,9 @@ input::placeholder { color: var(--soft); opacity: .75; }
 .payment, .people > li { background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 14px; display: grid; gap: 10px; }
 .changes li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
 .changes small { display: block; }
+.changes li > div { min-width: 0; }
+.changes li p:first-child { font-weight: 600; }
+.detail { font-size: .9375rem; }
 
 summary { cursor: pointer; padding: 10px 0; }
 .people > li { padding: 4px 14px; }

@@ -2,10 +2,11 @@ import {
   canUseLinks, findLinkText, fromFileText, fromLinkText, newGroupId, ReadError, toFileText, toLinkText
 } from './codec.js';
 import {
-  ID, isDate, isUpi, latestEvents, makeEvent, mergeEvents, newId, readBalances, readGroup, settleUp, splitAmount
+  ID, isDate, isTooFarAhead, isUpi, latestEvents, makeEvent, mergeEvents, newId, paymentId, readBalances, readGroup, settleUp, splitAmount
 } from './core.js';
 import { field, h, toast, uid } from './dom.js';
-import { CURRENCIES, formatMoney, parseAmount, toPlain } from './money.js';
+import { explain, moneyIn } from './explain.js';
+import { CURRENCIES, parseAmount, toPlain } from './money.js';
 import { allGroups, changeGroup, getGroup, keepData, lastBackup, noteBackup } from './store.js';
 
 const LINK_LIMIT = 12000;
@@ -14,7 +15,7 @@ const QR_LIMIT = 1700;
 const go = (path, replace = false) => (replace ? location.replace(`#/${path}`) : (location.hash = `/${path}`));
 const refresh = () => dispatchEvent(new Event('barabar:refresh'));
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const money = (amount, currency) => formatMoney(amount, currency, currency === 'INR' ? 'en-IN' : undefined);
+const money = (amount, currency) => moneyIn(currency)(amount);
 const today = () => {
   const d = new Date();
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
@@ -218,7 +219,7 @@ function sendBar(r) {
 
 export async function expenses(r) {
   const group = readGroup(r.events);
-  changeGroup(r.id, (g) => ({ ...g, opened: Date.now() }));
+  changeGroup(r.id, (g) => g && { ...g, opened: Date.now() }, { quiet: true });
   let month = '';
   const rows = group.expenses.flatMap((x) => {
     const heading = x.date.slice(0, 7);
@@ -398,7 +399,7 @@ export function settle(r) {
   const payments = settleUp(balances).map(({ from, to, amount }) => {
     const target = group.members.get(to);
     const paid = async () => {
-      const id = newId(ID.item);
+      const id = paymentId(r.events, { from, to, amount });
       await record(r.id, { kind: 'x', id, value: payment(from, to, amount, today()) });
       refresh();
       toast('Payment written down.', { label: 'Undo', run: async () => { await record(r.id, { kind: 'x', id, value: null }); refresh(); } });
@@ -589,15 +590,7 @@ export async function incomingLink(text) {
   }
 }
 
-function describe(event, mine, group, currency) {
-  const before = mine.expenses.find((x) => x.id === event.e);
-  const label = (x) => (x.repayment ? `payment of ${money(x.amount, currency)}` : `${x.title}, ${money(x.amount, currency)}`);
-  if (event.k === 'g') return `Group name: ${event.v.n}`;
-  if (event.k === 'm') return `${mine.members.has(event.e) ? 'Person changed' : 'New person'}: ${event.v.n}`;
-  if (!event.v) return `Deleted: ${before ? label(before) : 'an expense'}`;
-  const now = label({ title: event.v.n, amount: event.v.a, repayment: event.v.r });
-  return before ? `Changed: ${label(before)} → ${now}` : `New: ${now}`;
-}
+const asLines = ({ headline, details }) => h('div', {}, h('p', {}, headline), details.map((d) => h('p', { class: 'detail' }, d)));
 
 async function incoming(sent) {
   const known = await getGroup(sent.id);
@@ -632,6 +625,7 @@ function incomingGroup(sent) {
 function incomingChanges(known, sent) {
   const mine = readGroup(known.events);
   if (known.currency !== sent.currency) return page({ title: 'Can\'t open this', back: '' }, h('p', {}, reasonText(new ReadError('damaged'))));
+  if (isTooFarAhead(known.events, sent.events)) throw new ReadError('damaged');
   const { events } = mergeEvents(known.events, sent.events);
   const old = new Set(latestEvents(known.events).map((e) => e.i));
   const theirs = new Set(sent.events.map((e) => e.i));
@@ -639,6 +633,13 @@ function incomingChanges(known, sent) {
   const news = merged.filter((e) => !old.has(e.i));
   const missing = merged.filter((e) => !theirs.has(e.i)).length;
   const group = readGroup(events);
+  const before = new Map(latestEvents(known.events).map((e) => [e.k + e.e, e.v]));
+  const words = { nameOf: (id) => nameOf(group, id), money: moneyIn(known.currency) };
+  const lines = news.map((e) => {
+    const text = explain(e, before.get(e.k + e.e) ?? undefined, words);
+    const same = before.get(e.k + e.e) && e.v && !text.details.length;
+    return h('li', {}, asLines(same ? { ...text, details: ['You both wrote this down. It counts once.'] } : text));
+  });
   const after = missing > 0 && h('p', { class: 'hint' }, `They don't have ${plural(missing, 'change')} that you have. Send them the group to make both phones the same.`);
   const save = async () => {
     await changeGroup(sent.id, (g) => ({ ...g, events: mergeEvents(g.events, sent.events).events, unsent: missing }));
@@ -647,7 +648,7 @@ function incomingChanges(known, sent) {
   };
   return page({ title: mine.name, back: `g/${sent.id}` },
     news.length
-      ? [h('h2', {}, plural(news.length, 'change')), h('ul', { class: 'changes' }, news.map((e) => h('li', {}, describe(e, mine, group, known.currency)))), after,
+      ? [h('h2', {}, plural(news.length, 'change')), h('ul', { class: 'changes' }, lines), after,
           button(news.length === 1 ? 'Add this change' : 'Add these changes', save, 'button main', { 'data-focus': true })]
       : [h('p', {}, 'You already have everything in this link.'), after,
           h('div', { class: 'actions' }, link(`g/${sent.id}`, 'Open the group', 'button main'), missing > 0 && link(`g/${sent.id}/share`, 'Send them the group', 'button'))]);
@@ -685,6 +686,7 @@ export function openShared() {
     for (const g of groups) {
       const saved = await changeGroup(g.id, (known) => {
         if (known && known.currency !== g.currency) return known;
+        if (known && isTooFarAhead(known.events, g.events)) throw new ReadError('damaged');
         if (known) return { ...known, events: mergeEvents(known.events, g.events).events };
         return { ...g, me: '', unsent: 0, opened: Date.now() };
       });
@@ -702,22 +704,19 @@ export function history(r) {
   const group = readGroup(r.events);
   const current = new Set(latestEvents(r.events).map((e) => e.i));
   const seen = new Map();
+  const words = { nameOf: (id) => nameOf(group, id), money: moneyIn(r.currency) };
   const lines = r.events.map((e) => {
     const before = seen.get(e.k + e.e);
-    if (e.v) seen.set(e.k + e.e, e.v);
-    const label = (v) => (v.r ? `payment of ${money(v.a, r.currency)}` : `${v.n}, ${money(v.a, r.currency)}`);
-    const what = e.k === 'g' ? `named the group ${e.v.n}`
-      : e.k === 'm' ? `${before ? 'changed' : 'added'} ${e.v.n}`
-      : !e.v ? `deleted ${before ? label(before) : 'an entry'}`
-      : before && label(before) !== label(e.v) ? `changed ${label(before)} to ${label(e.v)}`
-      : `${before ? 'changed' : 'added'} ${label(e.v)}`;
+    seen.set(e.k + e.e, e.v ?? undefined);
+    const text = explain(e, before, words);
+    if (before && e.v && !text.details.length) text.details.push('saved again without a difference');
     const restore = e.k === 'x' && e.v && !current.has(e.i) && button('Restore', async () => {
       await record(r.id, { kind: 'x', id: e.e, value: e.v });
       refresh();
       toast('Restored.');
-    }, 'quiet', { 'aria-label': `Restore ${label(e.v)}` });
-    return h('li', {}, h('p', {}, `${e.b ? nameOrYou(r, group, e.b) : 'Start'}: ${what}`,
-      h('small', {}, new Date(e.w * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))), restore);
+    }, 'quiet', { 'aria-label': `Restore ${e.v.n}, ${money(e.v.a, r.currency)}` });
+    return h('li', {}, h('div', {}, asLines(text),
+      h('small', {}, [e.b && nameOrYou(r, group, e.b), new Date(e.w * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(', '))), restore);
   });
   return page({ title: 'All changes', back: `g/${r.id}` },
     h('p', {}, 'Every change this phone knows about, newest first.'),

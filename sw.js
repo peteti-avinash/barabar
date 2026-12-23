@@ -4,7 +4,7 @@ const VERSION = '0.1.0';
 const CACHE = `barabar-${VERSION}`;
 const FILES = [
   './', 'app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/codec.js', 'js/core.js', 'js/dom.js', 'js/money.js', 'js/screens.js', 'js/store.js',
+  'js/app.js', 'js/codec.js', 'js/core.js', 'js/dom.js', 'js/explain.js', 'js/money.js', 'js/screens.js', 'js/store.js',
   'vendor/qrcode.mjs',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'
 ];

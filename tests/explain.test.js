@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { explain, moneyIn } from '../js/explain.js';
+
+const names = { a: 'Asha', b: 'Ravi', c: 'Meena' };
+const words = { nameOf: (id) => names[id], money: moneyIn('INR') };
+const say = (k, before, v) => explain({ k, e: 'x', v }, before, words);
+const hotel = { n: 'Hotel', a: 90000, d: '2026-12-01', p: { a: 90000 }, s: { m: 'eq', v: { a: 1, b: 1, c: 1 } } };
+const paid = { n: 'Payment', a: 24000, d: '2026-12-02', p: { b: 24000 }, s: { m: 'ex', v: { a: 24000 } }, r: 1 };
+
+test('every part of an expense that changed is named', () => {
+  const changes = [
+    [{ n: 'Hostel' }, 'Hotel → Hostel'],
+    [{ a: 80000, p: { a: 80000 } }, 'amount ₹900 → ₹800'],
+    [{ p: { b: 90000 } }, 'paid by Asha → Ravi'],
+    [{ d: '2026-12-05' }, 'date 2026-12-01 → 2026-12-05'],
+    [{ s: { m: 'eq', v: { a: 1, b: 1 } } }, 'split equally between Asha, Meena, Ravi → equally between Asha, Ravi'],
+    [{ s: { m: 'sh', v: { a: 2, b: 1 } } }, 'split equally between Asha, Meena, Ravi → by shares: Asha 2, Ravi 1'],
+    [{ s: { m: 'ex', v: { b: 90000 } } }, 'split equally between Asha, Meena, Ravi → only Ravi']
+  ];
+  for (const [change, line] of changes) assert.deepEqual(say('x', hotel, { ...hotel, ...change }).details, [line]);
+  assert.deepEqual(say('x', hotel, hotel).details, []);
+});
+
+test('a payment says who paid whom', () => {
+  assert.equal(say('x', undefined, paid).headline, 'New: Ravi paid Asha ₹240');
+  assert.equal(say('x', paid, null).headline, 'Deleted: Ravi paid Asha ₹240');
+  const other = { ...paid, s: { m: 'ex', v: { c: 24000 } } };
+  assert.deepEqual(say('x', paid, other).details, ['Ravi paid Asha ₹240 → Ravi paid Meena ₹240']);
+});
+
+test('a changed UPI ID is shown, old and new, with a warning', () => {
+  const { details } = say('m', { n: 'Ravi', u: 'ravi@okbank' }, { n: 'Ravi', u: 'thief@okbank' });
+  assert.deepEqual(details, ['UPI ID ravi@okbank → thief@okbank', 'Ask Ravi if this UPI ID is right before anyone pays it.']);
+  assert.deepEqual(say('m', { n: 'Ravi' }, { n: 'Ravi', h: 1 }).details, ['has left the group']);
+});

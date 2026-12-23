@@ -194,6 +194,82 @@ await step('paying with UPI and marking it as paid', async () => {
   await has(ravi, 'Everyone is even');
 });
 
+await step('two open tabs of one phone come to rest', async () => {
+  const context = ravi.context();
+  const [one, two] = [await context.newPage(), await context.newPage()];
+  for (const p of [one, two]) {
+    await p.goto(`${base}${group}`);
+    await has(p, 'Dinner at the beach');
+  }
+  const count = await two.evaluate(() => new Promise((done) => {
+    let n = 0;
+    new BroadcastChannel('barabar').onmessage = () => n++;
+    setTimeout(() => done(n), 600);
+  }));
+  assert.ok(count < 3, `${count} messages in 0.6 s`);
+  await one.goto(`${base}${group}/people`);
+  await one.getByLabel('Group name').fill('Goa trip 2026');
+  await click(one, 'Rename');
+  await two.getByRole('heading', { name: 'Goa trip 2026' }).waitFor();
+  await one.close();
+  await two.close();
+});
+
+await step('a payment both people mark as paid counts once', async () => {
+  const [lata, omar] = [await phone('Lata'), await phone('Omar')];
+  await click(lata, 'New group');
+  await lata.getByLabel('Group name').fill('Dinner');
+  await lata.getByLabel('Your name').fill('Lata');
+  await lata.getByLabel('Friend').first().fill('Omar');
+  await click(lata, 'Create group');
+  await add(lata, '500', 'Dinner');
+  const home = new URL(lata.url()).hash;
+  await open(omar, await linkOf(lata));
+  await omar.getByLabel('Omar').check();
+  await click(omar, 'Add group to this phone');
+  for (const p of [lata, omar]) {
+    await click(p, 'Settle up');
+    await click(p, 'Mark as paid');
+    await has(p, 'Everyone is even');
+  }
+  const [a, b] = [await linkOf(lata), await linkOf(omar)];
+  for (const [p, link] of [[lata, b], [omar, a]]) {
+    await open(p, link);
+    const accept = p.getByRole('button', { name: /^Add (this|these) change/ });
+    await accept.or(p.getByRole('link', { name: 'Open the group' })).first().waitFor();
+    if (await accept.count()) await accept.click();
+    else await click(p, 'Open the group');
+    await p.getByRole('link', { name: 'Add expense' }).waitFor();
+    assert.equal(await p.locator('.repaid').count(), 1);
+    await click(p, 'Settle up');
+    await has(p, 'Everyone is even');
+  }
+  await lata.context().close();
+  await omar.context().close();
+});
+
+await step('a changed UPI ID, payer or split is shown before it is added', async () => {
+  await asha.goto(`${base}${group}`);
+  await has(asha, 'Dinner at the beach');
+  const link = await asha.evaluate(async () => {
+    const { toLinkText } = await import('./js/codec.js');
+    const { getGroup } = await import('./js/store.js');
+    const { makeEvent, readGroup } = await import('./js/core.js');
+    const g = await getGroup(location.hash.split('/')[2]);
+    const now = readGroup(g.events);
+    const id = (name) => [...now.members.values()].find((m) => m.name === name).id;
+    const x = now.expenses.find((e) => e.title === 'Dinner at the beach');
+    g.events.push(makeEvent(g.events, { kind: 'm', id: id('Meena'), value: { n: 'Meena', u: 'thief@okbank' } }));
+    g.events.push(makeEvent(g.events, { kind: 'x', id: x.id, value: { n: x.title, a: x.amount, d: x.date, p: { [id('Meena')]: x.amount }, s: { m: 'eq', v: { [id('Asha')]: 1 } } } }));
+    return `${location.origin}${location.pathname}#g=${await toLinkText(g)}`;
+  });
+  await open(asha, link);
+  await has(asha, 'thief@okbank');
+  await has(asha, 'paid by Asha → Meena');
+  await has(asha, 'equally between Asha, Meena, Ravi → only Asha');
+  await fits(asha, 'review');
+});
+
 await step('a backup file restores everything on an empty phone', async () => {
   await asha.goto(`${base}#/backup`);
   const [file] = await Promise.all([asha.waitForEvent('download'), click(asha, 'Save 1 group')]);

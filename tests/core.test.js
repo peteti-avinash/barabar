@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanEvent, ID, latestEvents, makeEvent, mergeEvents, newId, readBalances, readGroup,
-  settleUp, splitAmount
+  cleanEvent, ID, isId, isTooFarAhead, latestEvents, makeEvent, mergeEvents, newId, paymentId,
+  readBalances, readGroup, settleUp, splitAmount
 } from '../js/core.js';
 
 // Repeatable random numbers, so that a failure can be reproduced.
@@ -179,4 +179,27 @@ test('refuses events that are not valid', () => {
   assert.equal(cleanEvent({ ...good, t: 0 }), null);
   assert.equal(cleanEvent({ ...good, k: 'm', v: null }), null);
   assert.ok(cleanEvent({ ...good, v: null }));
+});
+
+test('two phones give a suggested payment the same id, and a repeat gets a new one', () => {
+  const value = { n: 'Hotel', a: 1000, d: '2026-12-01', p: { aaaaaaaa: 1000 }, s: { m: 'eq', v: { aaaaaaaa: 1, bbbbbbbb: 1 } } };
+  const start = [makeEvent([], { kind: 'x', id: newId(ID.item), value })];
+  const due = { from: 'bbbbbbbb', to: 'aaaaaaaa', amount: 500 };
+  const id = paymentId(start, due);
+  assert.ok(isId(id, ID.item));
+  const pay = (from, to) => ({ n: 'Payment', a: 500, d: '2026-12-02', p: { [from]: 500 }, s: { m: 'ex', v: { [to]: 500 } }, r: 1 });
+  // Somebody else's payment on one of the phones makes no difference.
+  const other = [...start, makeEvent(start, { kind: 'x', id: newId(ID.item), value: pay('cccccccc', 'dddddddd') })];
+  assert.equal(paymentId(other, due), id);
+  // Paid, given back, and due again: that is a second payment.
+  let ev = [...start, makeEvent(start, { kind: 'x', id, value: pay('bbbbbbbb', 'aaaaaaaa') })];
+  ev = [...ev, makeEvent(ev, { kind: 'x', id: newId(ID.item), value: pay('aaaaaaaa', 'bbbbbbbb') })];
+  assert.notEqual(paymentId(ev, due), id);
+  assert.notEqual(paymentId(start, { ...due, amount: 501 }), id);
+});
+
+test('refuses changes whose clock has run far ahead', () => {
+  const mine = [makeEvent([], { kind: 'g', value: { n: 'Trip' } })];
+  assert.equal(isTooFarAhead(mine, [{ ...mine[0], t: 5000 }]), false);
+  assert.equal(isTooFarAhead(mine, [{ ...mine[0], t: 1e12 }]), true);
 });

@@ -150,7 +150,29 @@ export function settleUp(balances) {
   }
 }
 
+/**
+ * The id for a payment that settleUp suggested. The payer and the receiver
+ * often both mark it as paid before they have heard from each other. With the
+ * same id on both phones it stays one payment.
+ */
+export function paymentId(events, { from, to, amount }) {
+  const entries = latestEvents(events).filter((e) => e.k === 'x' && e.v);
+  const basis = entries.filter((e) => !e.v.r).map((e) => e.i).sort().join();
+  for (let repeat = 0; ; repeat++) {
+    const text = [from, to, amount, repeat, basis].join('|');
+    const [a, b] = [hash(`a${text}`), hash(`b${text}`)];
+    const id = Array.from({ length: ID.item }, (_, n) => LETTERS[(n < 4 ? a >>> (n * 5) : b >>> ((n - 4) * 5)) & 31]).join('');
+    if (!entries.some((e) => e.e === id)) return id;
+  }
+}
+
 // ---- Checking events that came from outside this phone ----
+
+/** A clock near its limit would leave no room for any later change. */
+export function isTooFarAhead(mine, theirs) {
+  const last = (events) => events.reduce((max, e) => Math.max(max, e.t), 0);
+  return last(theirs) > last(mine) + 1e6;
+}
 
 const isText = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 const isWhole = (v, max) => Number.isSafeInteger(v) && v > 0 && v <= max;

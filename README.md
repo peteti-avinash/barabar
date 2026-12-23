@@ -16,8 +16,8 @@ Split group expenses offline. No account, no server, no ads, no daily limit.
 
 - Splits equally, by shares, or by exact amounts. Every paisa is accounted for.
 - Shows who owes whom, and a short list of payments that settles everything.
-- Opens your UPI app with the amount filled in, for groups in rupees.
-- Keeps every change, so a deleted or wrongly edited expense can be brought back.
+- For groups in rupees, a button that opens your UPI app with the amount filled in. This is new and not yet tried with every UPI app. Some may refuse it, and then the UPI ID is there to type in.
+- Keeps every change your phone has seen, so a deleted or wrongly edited expense can be brought back.
 - Works with no internet. Made for phones first. Tested so far in Chrome only: reports from iPhones and other browsers are welcome.
 
 ## How sharing works
