@@ -1,0 +1,71 @@
+# Barabar
+
+Split group expenses offline. No account, no server, no ads, no daily limit.
+
+**Open it: https://peteti-avinash.github.io/barabar/** (then use "Add to Home screen" to keep it like an app)
+
+<p>
+  <img src="docs/expenses.png" width="240" alt="A list of a trip's expenses, with who paid and what you lent or owe">
+  <img src="docs/settle.png" width="240" alt="Everyone's balance as a bar, and the payments that make it even">
+  <img src="docs/add-dark.png" width="240" alt="Adding an expense in dark mode, split equally between three people">
+</p>
+
+*Barabar* (बराबर) means "equal" in Hindi.
+
+## What it does
+
+- Splits equally, by shares, or by exact amounts. Every paisa is accounted for.
+- Shows who owes whom, and a short list of payments that settles everything.
+- Opens your UPI app with the amount filled in, for groups in rupees.
+- Keeps every change, so a deleted or wrongly edited expense can be brought back.
+- Works with no internet, on Android, iPhone and computers.
+
+## How sharing works
+
+There is no server that keeps your group. You send the group to your friends as a link, a QR code or a file, for example in your group chat. When they add something, they send it back. Barabar joins both sides, and every phone that has seen the same changes shows the same balances.
+
+The expenses are inside the link, after the `#`. Browsers don't send that part to the website.
+
+**What this means for you**
+
+- Phones don't sync by themselves. Send the group again after you change something.
+- Anyone who has the link can read that group and can send back changes. You see all changes before you add them.
+- Your groups are only on your phone. Save a backup now and then (Backup, on the first screen). iPhones can erase the data of websites that aren't opened for a while.
+- If two people change the same expense while apart, one version is kept, the same one on every phone.
+
+If you want phones to sync automatically, try [Spliit](https://github.com/spliit-app/spliit) or [SplitPro](https://github.com/oss-apps/split-pro). Both are open source and use a server.
+
+## Not done yet
+
+- Importing from Splitwise
+- Several people paying for one expense
+- Expenses in another currency than the group's
+- Languages other than English
+
+Help with any of these is welcome. Please open an issue first for bigger changes.
+
+## Working on it
+
+There is no build step: the files in this repository are the app.
+
+```sh
+npm install            # only needed for the browser tests
+npm start              # http://localhost:8080
+npm test               # merging, money and link checks
+npm run test:browser   # two phones in a real Chrome
+```
+
+| File | What it holds |
+| --- | --- |
+| `js/core.js` | Changes, merging, splitting, balances, settling up |
+| `js/money.js` | Reading and writing amounts |
+| `js/codec.js` | Links and files, and checking what comes in |
+| `js/store.js` | Saving on the phone |
+| `js/screens.js`, `js/app.js` | What you see |
+| `sw.js` | Offline copy. Raise `VERSION` here and in `package.json` for every release |
+
+Phones must keep agreeing with each other, so don't change how `core.js` merges or splits without raising the format version in `codec.js`.
+
+## Licence
+
+[MIT](LICENSE). QR codes are made with [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, also MIT. Built with the help of Claude, an AI assistant.

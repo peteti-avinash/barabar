@@ -1,0 +1,19 @@
+{
+  "name": "barabar",
+  "version": "0.1.0",
+  "description": "Split group expenses offline. No account, no server, no daily limit.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,757 @@
+import {
+  canUseLinks, findLinkText, fromFileText, fromLinkText, newGroupId, ReadError, toFileText, toLinkText
+} from './codec.js';
+import {
+  ID, isDate, isUpi, latestEvents, makeEvent, mergeEvents, newId, readBalances, readGroup, settleUp, splitAmount
+} from './core.js';
+import { field, h, toast, uid } from './dom.js';
+import { CURRENCIES, formatMoney, parseAmount, toPlain } from './money.js';
+import { allGroups, changeGroup, getGroup, keepData, lastBackup, noteBackup } from './store.js';
+
+const LINK_LIMIT = 12000;
+const QR_LIMIT = 1700;
+
+const go = (path, replace = false) => (replace ? location.replace(`#/${path}`) : (location.hash = `/${path}`));
+const refresh = () => dispatchEvent(new Event('barabar:refresh'));
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const money = (amount, currency) => formatMoney(amount, currency, currency === 'INR' ? 'en-IN' : undefined);
+const today = () => {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+};
+const showDate = (date) =>
+  new Date(`${date}T12:00`).toLocaleDateString(undefined, {
+    day: 'numeric', month: 'short', year: date.slice(0, 4) === today().slice(0, 4) ? undefined : 'numeric'
+  });
+
+// ---- Pieces used by several screens ----
+
+const link = (path, text, cls) => h('a', { href: `#/${path}`, class: cls }, text);
+const button = (text, onclick, cls = 'button', props = {}) => h('button', { type: 'button', class: cls, onclick, ...props }, text);
+
+function page({ title, back, cover, tools, form = false }, ...body) {
+  const top = h('header', { class: 'cover' },
+    h('div', { class: 'cover-in' },
+      h('div', { class: 'bar' },
+        back !== undefined && h('a', { href: `#/${back}`, class: 'back', 'aria-label': 'Back' }, '‹'),
+        h('h1', {}, title), tools),
+      cover));
+  return { title, form, el: h('div', {}, top, h('main', { class: 'page' }, ...body)) };
+}
+
+/** Saves one change made on this phone and counts it as not sent yet. */
+async function record(id, change) {
+  const saved = await changeGroup(id, (g) => {
+    const event = makeEvent(g.events, { ...change, by: g.me });
+    return { ...g, events: [...g.events, event], unsent: (g.unsent || 0) + 1 };
+  });
+  keepData();
+  return saved;
+}
+
+/** Everyone in the group, starting with the person who holds this phone. */
+const meFirst = (r, group) => [...group.members.values()].sort((a, b) => isMe(r, b.id) - isMe(r, a.id));
+const nameOf = (group, id) => group.members.get(id)?.name ?? 'Someone';
+const isMe = (r, id) => r.me === id;
+const nameOrYou = (r, group, id) => (isMe(r, id) ? 'You' : nameOf(group, id));
+
+function balanceText(amount, currency) {
+  if (!amount) return h('span', { class: 'even' }, 'All even');
+  return amount > 0
+    ? h('span', { class: 'gets' }, `You get back ${money(amount, currency)}`)
+    : h('span', { class: 'owes' }, `You owe ${money(-amount, currency)}`);
+}
+
+function reasonText(error) {
+  if (!(error instanceof ReadError)) return 'This could not be opened.';
+  return {
+    newer: 'This was made with a newer version of Barabar. Close the app, open it again while online, and retry.',
+    oldbrowser: 'This browser is too old to open links. Update it, or ask for the group as a file.',
+    notours: 'This is not a Barabar file.'
+  }[error.message] ?? 'This link or file is damaged or was cut short. Ask for it to be sent again, as a file if the group is big.';
+}
+
+function download(text, name) {
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+const fileName = (name) => `barabar-${name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'group'}-${today()}.txt`;
+
+/** Offers the phone's share sheet for a file, or saves it. False if closed. */
+async function sendFile(text, name) {
+  const file = new File([text], name, { type: 'text/plain' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return true;
+    } catch (error) {
+      if (error.name === 'AbortError') return false;
+    }
+  }
+  download(text, name);
+  return true;
+}
+
+async function qrImage(text) {
+  const { qrcode } = await import('../vendor/qrcode.mjs');
+  const qr = qrcode(0, 'L');
+  qr.addData(text, 'Byte');
+  qr.make();
+  return h('img', { class: 'qr', src: qr.createDataURL(4, 16), alt: 'QR code' });
+}
+
+function reveal(text, make) {
+  const box = h('div');
+  const el = h('details', { ontoggle: async () => {
+    if (el.open && !box.childNodes.length) box.append(...[await make()].flat());
+  } }, h('summary', {}, text), box);
+  return el;
+}
+
+// ---- All groups ----
+
+export async function home() {
+  const records = (await allGroups()).sort((a, b) => (b.opened || 0) - (a.opened || 0));
+  const list = records.map((r) => {
+    const group = readGroup(r.events);
+    const mine = r.me ? balanceText(readBalances(group).get(r.me) ?? 0, r.currency) : plural(group.members.size, 'person', 'people');
+    return h('li', {}, h('a', { href: `#/g/${r.id}`, class: 'row' },
+      h('span', { class: 'row-main' }, h('strong', {}, group.name), h('small', {}, plural(group.expenses.length, 'entry', 'entries'))),
+      h('span', { class: 'row-side' }, mine)));
+  });
+  const changes = records.reduce((n, r) => n + r.events.length, 0);
+  const backupDue = changes > 15 && Date.now() - lastBackup() > 14 * 864e5;
+  return page({ title: 'Barabar', cover: h('p', { class: 'tagline' }, 'Shared costs, made even.') },
+    records.length
+      ? h('ul', { class: 'ledger' }, list)
+      : h('div', { class: 'empty' },
+          h('h2', {}, 'Start with a trip, a flat or a dinner'),
+          h('p', {}, 'Write down who paid. Barabar works out who owes whom. It works without internet, needs no account and has no daily limit.')),
+    backupDue && h('p', { class: 'hint' }, 'Your groups are only on this phone. ', link('backup', 'Save a backup')),
+    h('div', { class: 'actions' },
+      link('new', 'New group', 'button main'),
+      link('open', 'Open a link or file', 'button')),
+    h('p', { class: 'foot' }, link('backup', 'Backup'), link('about', 'About and privacy')));
+}
+
+export function missing() {
+  return page({ title: 'Group not found', back: '' },
+    h('p', {}, 'This group is not on this phone. If somebody shared it with you, open their link again.'));
+}
+
+export function failed() {
+  return page({ title: 'Something went wrong', back: '' },
+    h('p', {}, 'Barabar could not read its storage. Private browsing windows can block it. Try a normal window.'));
+}
+
+// ---- New group ----
+
+export function newGroup() {
+  const name = field('Group name', h('input', { maxlength: 60, autocomplete: 'off', placeholder: 'Goa trip', 'data-focus': true }));
+  const currency = field('Currency', h('select', {}, CURRENCIES.map((c) => h('option', { value: c }, c))),
+    'This stays the same for the whole group.');
+  const people = h('div', { class: 'names' });
+  const addPerson = (label, focus) => {
+    const input = h('input', { maxlength: 40, autocomplete: 'off', 'aria-label': label, placeholder: label });
+    people.append(input);
+    if (focus) input.focus();
+  };
+  addPerson('Your name');
+  addPerson('Friend');
+  addPerson('Friend');
+  const problem = h('p', { class: 'problem', role: 'alert' });
+
+  const save = async (event) => {
+    event.preventDefault();
+    const title = name.input.value.trim();
+    name.say(title ? undefined : 'Give the group a name.', !title);
+    if (!title) return name.input.focus();
+    const inputs = [...people.children];
+    const names = inputs.map((i) => i.value.trim());
+    if (!names[0]) {
+      problem.textContent = 'Write your own name in the first box.';
+      return inputs[0].focus();
+    }
+    const given = names.filter(Boolean);
+    if (new Set(given.map((n) => n.toLowerCase())).size < given.length) {
+      problem.textContent = 'Two people have the same name. Add a letter to tell them apart.';
+      return;
+    }
+    const events = [];
+    events.push(makeEvent(events, { kind: 'g', value: { n: title } }));
+    const ids = given.map((n) => {
+      const id = newId(ID.item);
+      events.push(makeEvent(events, { kind: 'm', id, value: { n } }));
+      return id;
+    });
+    const id = newGroupId();
+    await changeGroup(id, () => ({ id, currency: currency.input.value, events, me: ids[0], unsent: events.length, opened: Date.now() }));
+    keepData();
+    go(`g/${id}`, true);
+  };
+
+  return page({ title: 'New group', back: '', form: true },
+    h('form', { onsubmit: save, novalidate: true }, name.el, currency.el,
+      h('fieldset', {}, h('legend', {}, 'People'), people,
+        button('Add another person', () => addPerson('Friend', true), 'quiet')),
+      problem, h('button', { class: 'button main' }, 'Create group')));
+}
+
+// ---- One group ----
+
+function groupPage(r, group, tab, ...body) {
+  const mine = r.me && group.members.has(r.me) ? balanceText(readBalances(group).get(r.me), r.currency) : link(`g/${r.id}/people`, 'Which one are you?');
+  const tabs = h('nav', { class: 'tabs', 'aria-label': 'Group' },
+    h('a', { href: `#/g/${r.id}`, 'aria-current': tab === 'expenses' && 'page' }, 'Expenses'),
+    h('a', { href: `#/g/${r.id}/settle`, 'aria-current': tab === 'settle' && 'page' }, 'Settle up'),
+    h('a', { href: `#/g/${r.id}/people`, 'aria-current': tab === 'people' && 'page' }, 'People'));
+  return page({ title: group.name, back: '', cover: [h('p', { class: 'standing' }, mine), tabs] }, ...body);
+}
+
+function sendBar(r) {
+  return h('div', { class: 'dock' },
+    link(`g/${r.id}/share`, r.unsent ? `Send ${plural(r.unsent, 'change')}` : 'Share', 'button'),
+    link(`g/${r.id}/add`, 'Add expense', 'button main'));
+}
+
+export async function expenses(r) {
+  const group = readGroup(r.events);
+  changeGroup(r.id, (g) => ({ ...g, opened: Date.now() }));
+  let month = '';
+  const rows = group.expenses.flatMap((x) => {
+    const heading = x.date.slice(0, 7);
+    const isNew = heading !== month;
+    month = heading;
+    const payers = Object.keys(x.paid);
+    const who = payers.length > 1 ? plural(payers.length, 'person', 'people') : nameOrYou(r, group, payers[0]);
+    const receiver = Object.keys(x.split.v)[0];
+    const share = splitAmount(x.amount, x.split, x.id).get(r.me) ?? 0;
+    const net = (x.paid[r.me] ?? 0) - share;
+    const effect = !r.me || x.repayment ? '' : net > 0 ? `you lent ${money(net, r.currency)}`
+      : net < 0 ? `your share ${money(-net, r.currency)}` : share ? 'only yours' : 'not yours';
+    return [
+      isNew && h('li', { class: 'month' }, new Date(`${heading}-15T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
+      h('li', {}, h('a', { href: `#/g/${r.id}/x/${x.id}`, class: x.repayment ? 'row repaid' : 'row' },
+        h('span', { class: 'row-main' },
+          h('strong', {}, x.repayment ? `${who} paid ${isMe(r, receiver) ? 'you' : nameOf(group, receiver)}` : x.title),
+          h('small', {}, `${showDate(x.date)}${x.repayment ? '' : ` · ${who} paid`}`)),
+        h('span', { class: 'row-side' }, h('strong', {}, money(x.amount, r.currency)), h('small', {}, effect))))
+    ];
+  });
+  return groupPage(r, group, 'expenses',
+    rows.length ? h('ul', { class: 'ledger' }, rows)
+      : h('div', { class: 'empty' }, h('h2', {}, 'No expenses yet'), h('p', {}, 'Add the first one, then share the group so everyone has it on their phone.')),
+    rows.length > 0 && h('p', { class: 'foot' }, link(`g/${r.id}/history`, 'See all changes')),
+    sendBar(r));
+}
+
+// ---- Add or edit an expense ----
+
+const MODES = [['eq', 'Equally'], ['sh', 'By shares'], ['ex', 'Exact']];
+
+export function expenseForm(r, itemId) {
+  const group = readGroup(r.events);
+  const old = itemId && group.expenses.find((x) => x.id === itemId);
+  if (itemId && !old) return page({ title: 'Deleted', back: `g/${r.id}` }, h('p', {}, 'This entry was deleted. ', link(`g/${r.id}/history`, 'See all changes')));
+  if (old?.repayment) return paymentForm(r, itemId);
+
+  const id = old?.id ?? newId(ID.item);
+  const people = meFirst(r, group).filter((m) => !m.hidden || old?.split.v[m.id] || old?.paid[m.id]);
+  const name = (m) => (isMe(r, m.id) ? `${m.name} (you)` : m.name);
+
+  const amount = field('Amount', h('input', { class: 'amount', inputmode: 'decimal', autocomplete: 'off', placeholder: '0',
+    value: old ? toPlain(old.amount, r.currency) : '', 'data-focus': !old, oninput: () => update() }));
+  const title = field('What was it for?', h('input', { maxlength: 120, autocomplete: 'off', placeholder: 'Dinner', value: old?.title ?? '' }));
+  const payer = field('Who paid?', h('select', {}, people.map((m) => h('option', { value: m.id }, name(m)))));
+  payer.input.value = old ? Object.keys(old.paid)[0] : r.me && people.some((m) => m.id === r.me) ? r.me : people[0].id;
+  const date = field('Date', h('input', { type: 'date', value: old?.date ?? today() }));
+
+  let mode = old?.split.m ?? 'eq';
+  const values = {
+    eq: new Map(people.map((m) => [m.id, old?.split.m === 'eq' ? !!old.split.v[m.id] : old ? true : !m.hidden])),
+    sh: new Map(people.map((m) => [m.id, old?.split.m === 'sh' ? String(old.split.v[m.id] ?? 0) : '1'])),
+    ex: new Map(people.map((m) => [m.id, old?.split.m === 'ex' && old.split.v[m.id] ? toPlain(old.split.v[m.id], r.currency) : '']))
+  };
+
+  const rows = h('ul', { class: 'split' });
+  const splitNote = h('p', { class: 'note', role: 'status' });
+  let shares = new Map();
+
+  function drawRows() {
+    shares = new Map();
+    rows.replaceChildren(...people.map((m) => {
+      const inputId = uid();
+      const result = h('span', { class: 'result' });
+      shares.set(m.id, result);
+      const input = mode === 'eq'
+        ? h('input', { type: 'checkbox', id: inputId, checked: values.eq.get(m.id), onchange: (e) => { values.eq.set(m.id, e.target.checked); update(); } })
+        : h('input', { id: inputId, inputmode: mode === 'sh' ? 'numeric' : 'decimal', class: 'small', autocomplete: 'off', placeholder: '0', value: values[mode].get(m.id),
+            oninput: (e) => { values[mode].set(m.id, e.target.value); update(); } });
+      return h('li', {}, mode === 'eq' ? [input, h('label', { for: inputId }, name(m)), result] : [h('label', { for: inputId }, name(m)), input, mode === 'sh' && result]);
+    }));
+    update();
+  }
+
+  /** The split as it would be saved, or the reason why it can't be. */
+  function readSplit(total) {
+    const v = {};
+    for (const m of people) {
+      const value = values[mode].get(m.id);
+      if (mode === 'eq' && value) v[m.id] = 1;
+      if (mode === 'sh' && value.trim() && value.trim() !== '0') {
+        if (!/^\d{1,4}$/.test(value.trim())) return { reason: `Shares are whole numbers, such as 1 or 2. Check ${m.name}.` };
+        v[m.id] = Number(value);
+      }
+      if (mode === 'ex' && !/^[0.,\s]*$/.test(value)) {
+        const n = parseAmount(value, r.currency);
+        if (!n) return { reason: `Check the amount for ${m.name}.` };
+        v[m.id] = n;
+      }
+    }
+    if (!Object.keys(v).length) return { reason: 'Choose at least one person to split it with.' };
+    if (mode === 'ex' && total) {
+      const left = total - Object.values(v).reduce((a, b) => a + b, 0);
+      if (left) return { v, reason: left > 0 ? `${money(left, r.currency)} still to assign.` : `${money(-left, r.currency)} too much assigned.` };
+    }
+    return { v };
+  }
+
+  function update() {
+    const text = amount.input.value.trim();
+    const total = parseAmount(text, r.currency);
+    amount.say(total ? money(total, r.currency) : text ? 'Check this amount.' : undefined, !!text && !total);
+    const { v, reason } = readSplit(total);
+    const parts = v && total && !reason ? splitAmount(total, { m: mode, v }, id) : new Map();
+    for (const [person, el] of shares) el.textContent = parts.has(person) ? money(parts.get(person), r.currency) : '';
+    splitNote.textContent = reason ?? '';
+    splitNote.className = 'note';
+  }
+
+  const picker = h('div', { class: 'modes' }, MODES.map(([value, text]) => {
+    const inputId = uid();
+    return [h('input', { type: 'radio', name: 'mode', id: inputId, value, checked: value === mode, onchange: () => { mode = value; drawRows(); } }), h('label', { for: inputId }, text)];
+  }));
+
+  const save = async (event) => {
+    event.preventDefault();
+    const total = parseAmount(amount.input.value, r.currency);
+    if (!total) {
+      amount.say('Enter an amount, such as 250 or 99.50.', true);
+      return amount.input.focus();
+    }
+    const what = title.input.value.trim();
+    title.say(what ? undefined : 'Say what it was for.', !what);
+    if (!what) return title.input.focus();
+    date.say(isDate(date.input.value) ? undefined : 'Choose a date.', !isDate(date.input.value));
+    if (!isDate(date.input.value)) return date.input.focus();
+    const { v, reason } = readSplit(total);
+    if (reason) {
+      splitNote.className = 'problem';
+      splitNote.textContent = reason;
+      return (rows.querySelector('input.small') ?? rows.querySelector('input')).focus();
+    }
+    await record(r.id, { kind: 'x', id, value: { n: what, a: total, d: date.input.value, p: { [payer.input.value]: total }, s: { m: mode, v } } });
+    go(`g/${r.id}`, true);
+  };
+
+  drawRows();
+  return page({ title: old ? 'Edit expense' : 'Add expense', back: `g/${r.id}`, form: true },
+    h('form', { onsubmit: save, novalidate: true }, amount.el, title.el, h('div', { class: 'pair' }, payer.el, date.el),
+      h('fieldset', {}, h('legend', {}, 'Split'), picker, rows, splitNote),
+      h('button', { class: 'button main' }, old ? 'Save changes' : 'Add expense'),
+      old && deleteButton(r, id)));
+}
+
+function deleteButton(r, id) {
+  return button('Delete', async () => {
+    const before = readGroup(r.events).expenses.find((x) => x.id === id);
+    await record(r.id, { kind: 'x', id, value: null });
+    go(`g/${r.id}`, true);
+    toast('Deleted.', { label: 'Undo', run: async () => {
+      await record(r.id, { kind: 'x', id, value: toValue(before) });
+      refresh();
+    } });
+  }, 'quiet danger');
+}
+
+const toValue = (x) => ({ n: x.title, a: x.amount, d: x.date, p: x.paid, s: x.split, ...(x.repayment && { r: 1 }) });
+const payment = (from, to, amount, date) => ({ n: 'Payment', a: amount, d: date, p: { [from]: amount }, s: { m: 'ex', v: { [to]: amount } }, r: 1 });
+
+// ---- Settle up ----
+
+export function settle(r) {
+  const group = readGroup(r.events);
+  const balances = readBalances(group);
+  const most = Math.max(1, ...[...balances.values()].map(Math.abs));
+  const chart = meFirst(r, group).filter((m) => !m.hidden || balances.get(m.id)).map((m) => {
+    const n = balances.get(m.id);
+    const bar = h('span', { class: n > 0 ? 'fill gets' : 'fill owes' });
+    bar.style.width = `${(Math.abs(n) / most) * 50}%`;
+    return h('li', {},
+      h('span', { class: 'who' }, nameOrYou(r, group, m.id)),
+      h('span', { class: n > 0 ? 'gets' : n < 0 ? 'owes' : 'even' }, n > 0 ? `${isMe(r, m.id) ? 'get' : 'gets'} back ${money(n, r.currency)}` : n < 0 ? `${isMe(r, m.id) ? 'owe' : 'owes'} ${money(-n, r.currency)}` : 'even'),
+      h('span', { class: 'track', 'aria-hidden': 'true' }, n !== 0 && bar));
+  });
+
+  const payments = settleUp(balances).map(({ from, to, amount }) => {
+    const target = group.members.get(to);
+    const paid = async () => {
+      const id = newId(ID.item);
+      await record(r.id, { kind: 'x', id, value: payment(from, to, amount, today()) });
+      refresh();
+      toast('Payment written down.', { label: 'Undo', run: async () => { await record(r.id, { kind: 'x', id, value: null }); refresh(); } });
+    };
+    return h('li', { class: 'payment' },
+      h('p', {}, h('strong', {}, nameOrYou(r, group, from)), isMe(r, from) ? ' pay ' : ' pays ', h('strong', {}, isMe(r, to) ? 'you' : nameOf(group, to)), ' ', h('strong', {}, money(amount, r.currency))),
+      r.currency === 'INR' && isMe(r, from) && (target?.upi ? upiPay(target, amount, group.name)
+        : h('p', { class: 'note' }, `Add ${nameOf(group, to)}'s UPI ID under People to pay from here.`)),
+      button('Mark as paid', paid));
+  });
+
+  return groupPage(r, group, 'settle',
+    h('ul', { class: 'balances' }, chart),
+    h('h2', {}, payments.length ? 'Payments that make it even' : 'Everyone is even'),
+    payments.length ? h('ul', { class: 'payments' }, payments) : h('p', {}, 'Nobody owes anything.'),
+    h('p', { class: 'foot' }, link(`g/${r.id}/pay`, 'Write down another payment')),
+    sendBar(r));
+}
+
+function upiPay(target, amount, groupName) {
+  const url = `upi://pay?pa=${target.upi}&pn=${encodeURIComponent(target.name)}&am=${toPlain(amount, 'INR')}&cu=INR&tn=${encodeURIComponent(groupName.slice(0, 40))}`;
+  return h('div', {},
+    h('p', { class: 'note' }, `UPI ID: ${target.upi}. Check that the name in your UPI app is right before you pay.`),
+    h('a', { href: url, class: 'button main' }, 'Open UPI app'),
+    reveal('Show a QR code instead', () => qrImage(url)));
+}
+
+export function paymentForm(r, itemId) {
+  const group = readGroup(r.events);
+  const old = itemId && group.expenses.find((x) => x.id === itemId);
+  const id = old?.id ?? newId(ID.item);
+  const options = () => meFirst(r, group).map((m) => h('option', { value: m.id }, isMe(r, m.id) ? `${m.name} (you)` : m.name));
+  const from = field('Who paid?', h('select', {}, options()));
+  const to = field('Who got the money?', h('select', {}, options()));
+  const ids = [...group.members.keys()];
+  from.input.value = old ? Object.keys(old.paid)[0] : r.me || ids[0];
+  to.input.value = old ? Object.keys(old.split.v)[0] : ids.find((i) => i !== from.input.value) ?? ids[0];
+  const amount = field('Amount', h('input', { class: 'amount', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: old ? toPlain(old.amount, r.currency) : '', 'data-focus': !old,
+    oninput: () => {
+      const n = parseAmount(amount.input.value, r.currency);
+      amount.say(n ? money(n, r.currency) : undefined);
+    } }));
+  const date = field('Date', h('input', { type: 'date', value: old?.date ?? today() }));
+  const save = async (event) => {
+    event.preventDefault();
+    const n = parseAmount(amount.input.value, r.currency);
+    if (!n) {
+      amount.say('Enter an amount, such as 250 or 99.50.', true);
+      return amount.input.focus();
+    }
+    const same = from.input.value === to.input.value;
+    to.say(same ? 'Choose two different people.' : undefined, same);
+    if (same) return to.input.focus();
+    if (!isDate(date.input.value)) return date.say('Choose a date.', true);
+    await record(r.id, { kind: 'x', id, value: payment(from.input.value, to.input.value, n, date.input.value) });
+    go(`g/${r.id}/settle`, true);
+  };
+  return page({ title: old ? 'Edit payment' : 'Write down a payment', back: `g/${r.id}/settle`, form: true },
+    h('form', { onsubmit: save, novalidate: true }, amount.el, from.el, to.el, date.el,
+      h('button', { class: 'button main' }, 'Save payment'), old && deleteButton(r, id)));
+}
+
+// ---- People and group settings ----
+
+export function people(r) {
+  const group = readGroup(r.events);
+  const balances = readBalances(group);
+  const taken = (name, except) => [...group.members.values()].some((m) => m.id !== except && m.name.toLowerCase() === name.toLowerCase());
+
+  const cards = meFirst(r, group).map((m) => {
+    const name = field('Name', h('input', { maxlength: 40, value: m.name, autocomplete: 'off' }));
+    const upi = field('UPI ID', h('input', { maxlength: 120, value: m.upi, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'name@bank' }), 'Everyone in the group can see this.');
+    const store = (extra) => ({ n: name.input.value.trim(), ...(upi.input.value.trim() && { u: upi.input.value.trim() }), ...(m.hidden && { h: 1 }), ...extra });
+    const save = async (event) => {
+      event.preventDefault();
+      const n = name.input.value.trim();
+      const wrongName = !n ? 'Write a name.' : taken(n, m.id) ? 'Somebody else has this name.' : '';
+      name.say(wrongName || undefined, !!wrongName);
+      const wrongUpi = upi.input.value.trim() && !isUpi(upi.input.value.trim());
+      upi.say(wrongUpi ? 'A UPI ID looks like name@bank.' : undefined, !!wrongUpi);
+      if (wrongName || wrongUpi) return;
+      await record(r.id, { kind: 'm', id: m.id, value: store() });
+      refresh();
+      toast('Saved.');
+    };
+    const hide = async () => {
+      const value = { n: m.name, ...(m.upi && { u: m.upi }), ...(!m.hidden && { h: 1 }) };
+      await record(r.id, { kind: 'm', id: m.id, value });
+      refresh();
+    };
+    return h('li', {}, h('details', {},
+      h('summary', {}, h('strong', {}, m.name), isMe(r, m.id) && ' (you)', m.hidden && h('small', {}, ' · left the group')),
+      h('form', { onsubmit: save, novalidate: true }, name.el, r.currency === 'INR' && upi.el,
+        h('div', { class: 'actions' }, h('button', { class: 'button' }, 'Save'),
+          !isMe(r, m.id) && button('This is me', async () => { await changeGroup(r.id, (g) => ({ ...g, me: m.id })); refresh(); }, 'quiet'),
+          !isMe(r, m.id) && button(m.hidden ? 'Back in the group' : 'Has left the group', hide, 'quiet')),
+        !m.hidden && balances.get(m.id) !== 0 && h('p', { class: 'note' }, 'Marking someone as left keeps their expenses and what they owe.'))));
+  });
+
+  const added = field('Add a person', h('input', { maxlength: 40, autocomplete: 'off', placeholder: 'Name' }));
+  const add = async (event) => {
+    event.preventDefault();
+    const n = added.input.value.trim();
+    const wrong = !n ? 'Write a name.' : taken(n) ? 'Somebody already has this name.' : '';
+    if (wrong) return added.say(wrong, true);
+    await record(r.id, { kind: 'm', id: newId(ID.item), value: { n } });
+    refresh();
+  };
+
+  const rename = field('Group name', h('input', { maxlength: 60, value: group.name, autocomplete: 'off' }));
+  const saveName = async (event) => {
+    event.preventDefault();
+    const n = rename.input.value.trim();
+    if (!n) return rename.say('Give the group a name.', true);
+    await record(r.id, { kind: 'g', value: { n } });
+    refresh();
+  };
+
+  const remove = h('div', {}, button('Delete group from this phone', () => {
+    remove.replaceChildren(
+      h('p', {}, 'This deletes the group from this phone only. Without a backup or a link from a friend it can\'t be brought back.'),
+      h('div', { class: 'actions' }, button('Delete it', async () => { await changeGroup(r.id, () => null); go('', true); toast('Group deleted from this phone.'); }, 'button danger'),
+        button('Keep it', refresh)));
+    remove.querySelector('button').focus();
+  }, 'quiet danger'));
+
+  return groupPage(r, group, 'people',
+    !r.me && h('p', { class: 'hint' }, 'Open your own name and choose “This is me” to see what you owe.'),
+    h('ul', { class: 'people' }, cards),
+    h('form', { onsubmit: add, novalidate: true, class: 'inline' }, added.el, h('button', { class: 'button' }, 'Add')),
+    h('form', { onsubmit: saveName, novalidate: true, class: 'inline' }, rename.el, h('button', { class: 'button' }, 'Rename')),
+    remove);
+}
+
+// ---- Sending ----
+
+export async function share(r) {
+  const group = readGroup(r.events);
+  const url = canUseLinks() ? `${location.origin}${location.pathname}#g=${await toLinkText(r)}` : '';
+  const message = `${group.name}: open this to see the expenses and add yours.\n${url}`;
+  const fits = url && url.length <= LINK_LIMIT;
+  const sent = () => changeGroup(r.id, (g) => ({ ...g, unsent: Math.max(0, (g.unsent || 0) - (r.unsent || 0)) }));
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      await sent();
+      toast('Copied. Paste it into your group chat.');
+    } catch {
+      box.hidden = false;
+      box.select();
+    }
+  };
+  const box = h('textarea', { hidden: true, readonly: true, rows: 4, 'aria-label': 'Link to copy', value: message });
+  const shareLink = async () => {
+    try {
+      await navigator.share({ text: message });
+      await sent();
+      go(`g/${r.id}`, true);
+    } catch (error) {
+      if (error.name !== 'AbortError') copy();
+    }
+  };
+  const shareFile = async () => {
+    if (await sendFile(toFileText([r]), fileName(group.name))) await sent();
+  };
+
+  return page({ title: 'Share', back: `g/${r.id}` },
+    h('p', {}, 'Others get your changes when they open what you send. Send it again after you add something, and open what they send back. Barabar joins both sides. If two people changed the same entry, one version is kept, the same one on every phone.'),
+    h('div', { class: 'actions' },
+      fits && navigator.share && button('Send link', shareLink, 'button main'),
+      fits && button('Copy link', copy, navigator.share ? 'button' : 'button main'),
+      button(fits ? 'Send as a file' : 'Send file', shareFile, fits ? 'button' : 'button main')),
+    box,
+    !fits && h('p', { class: 'note' }, `This ${url ? 'group is too big' : 'browser is too old'} for a link, so it goes as a file. The other person opens it in Barabar under “Open a link or file”.`),
+    fits && url.length <= QR_LIMIT && reveal('Show a QR code', async () => [await qrImage(url), h('p', { class: 'note' }, 'Point the other phone\'s camera at it.')]),
+    h('p', { class: 'hint' }, 'Anyone who has the link can read this group, so send it only to people in it. The expenses are inside the link itself and are not stored on any website.'));
+}
+
+// ---- Receiving ----
+
+export async function incomingLink(text) {
+  try {
+    return await incoming(await fromLinkText(text));
+  } catch (error) {
+    if (!(error instanceof ReadError)) throw error;
+    return page({ title: 'Can\'t open this link', back: '' }, h('p', {}, reasonText(error)), link('open', 'Open a file instead', 'button'));
+  }
+}
+
+function describe(event, mine, group, currency) {
+  const before = mine.expenses.find((x) => x.id === event.e);
+  const label = (x) => (x.repayment ? `payment of ${money(x.amount, currency)}` : `${x.title}, ${money(x.amount, currency)}`);
+  if (event.k === 'g') return `Group name: ${event.v.n}`;
+  if (event.k === 'm') return `${mine.members.has(event.e) ? 'Person changed' : 'New person'}: ${event.v.n}`;
+  if (!event.v) return `Deleted: ${before ? label(before) : 'an expense'}`;
+  const now = label({ title: event.v.n, amount: event.v.a, repayment: event.v.r });
+  return before ? `Changed: ${label(before)} → ${now}` : `New: ${now}`;
+}
+
+async function incoming(sent) {
+  const known = await getGroup(sent.id);
+  return known ? incomingChanges(known, sent) : incomingGroup(sent);
+}
+
+function incomingGroup(sent) {
+  const group = readGroup(sent.events);
+  const spent = group.expenses.filter((x) => !x.repayment).reduce((n, x) => n + x.amount, 0);
+  const name = uid();
+  const choices = [...group.members.values()].filter((m) => !m.hidden).map((m) => ({ id: m.id, label: m.name })).concat({ id: '', label: 'I\'m not on this list' });
+  const problem = h('p', { class: 'problem', role: 'alert' });
+  const save = async (event) => {
+    event.preventDefault();
+    const chosen = event.target.querySelector('input:checked');
+    if (!chosen) return void (problem.textContent = 'Choose your name first.');
+    await changeGroup(sent.id, () => ({ id: sent.id, currency: sent.currency, events: sent.events, me: chosen.value, unsent: 0, opened: Date.now() }));
+    keepData();
+    go(`g/${sent.id}${chosen.value ? '' : '/people'}`, true);
+  };
+  return page({ title: group.name, back: '', form: true,
+    cover: h('p', { class: 'standing' }, `${plural(group.members.size, 'person', 'people')}, ${money(spent, sent.currency)} spent so far`) },
+    h('form', { onsubmit: save },
+      h('fieldset', {}, h('legend', {}, 'Which one are you?'),
+        h('ul', { class: 'split' }, choices.map((c) => {
+          const id = uid();
+          return h('li', {}, h('input', { type: 'radio', name, id, value: c.id }), h('label', { for: id }, c.label));
+        }))),
+      problem, h('button', { class: 'button main' }, 'Add group to this phone')));
+}
+
+function incomingChanges(known, sent) {
+  const mine = readGroup(known.events);
+  if (known.currency !== sent.currency) return page({ title: 'Can\'t open this', back: '' }, h('p', {}, reasonText(new ReadError('damaged'))));
+  const { events } = mergeEvents(known.events, sent.events);
+  const old = new Set(latestEvents(known.events).map((e) => e.i));
+  const theirs = new Set(sent.events.map((e) => e.i));
+  const merged = latestEvents(events);
+  const news = merged.filter((e) => !old.has(e.i));
+  const missing = merged.filter((e) => !theirs.has(e.i)).length;
+  const group = readGroup(events);
+  const after = missing > 0 && h('p', { class: 'hint' }, `They don't have ${plural(missing, 'change')} that you have. Send them the group to make both phones the same.`);
+  const save = async () => {
+    await changeGroup(sent.id, (g) => ({ ...g, events: mergeEvents(g.events, sent.events).events, unsent: missing }));
+    go(`g/${sent.id}`, true);
+    toast(`${plural(news.length, 'change')} added.`);
+  };
+  return page({ title: mine.name, back: `g/${sent.id}` },
+    news.length
+      ? [h('h2', {}, plural(news.length, 'change')), h('ul', { class: 'changes' }, news.map((e) => h('li', {}, describe(e, mine, group, known.currency)))), after,
+          button(news.length === 1 ? 'Add this change' : 'Add these changes', save, 'button main', { 'data-focus': true })]
+      : [h('p', {}, 'You already have everything in this link.'), after,
+          h('div', { class: 'actions' }, link(`g/${sent.id}`, 'Open the group', 'button main'), missing > 0 && link(`g/${sent.id}/share`, 'Send them the group', 'button'))]);
+}
+
+export function openShared() {
+  const text = field('Paste the message or link', h('textarea', { rows: 4, 'data-focus': true }));
+  const file = field('Or choose a file', h('input', { type: 'file', accept: '.txt,text/plain', onchange: async () => {
+    const chosen = file.input.files[0];
+    if (!chosen) return;
+    try {
+      await openFile(await chosen.text());
+    } catch (error) {
+      file.say(reasonText(error), true);
+    }
+    file.input.value = '';
+  } }), 'A group or a backup saved by Barabar.');
+  const open = (event) => {
+    event.preventDefault();
+    const found = findLinkText(text.input.value);
+    if (!found) return text.say('There is no Barabar link in this text.', true);
+    location.hash = `g=${found}`;
+  };
+  const el = page({ title: 'Open a link or file', back: '', form: true },
+    h('form', { onsubmit: open, novalidate: true }, text.el, h('button', { class: 'button main' }, 'Open')), file.el);
+
+  async function openFile(content) {
+    const groups = fromFileText(content);
+    if (groups.length === 1) {
+      const screen = await incoming(groups[0]);
+      document.getElementById('app').replaceChildren(screen.el);
+      return;
+    }
+    let count = 0;
+    for (const g of groups) {
+      const saved = await changeGroup(g.id, (known) => {
+        if (known && known.currency !== g.currency) return known;
+        if (known) return { ...known, events: mergeEvents(known.events, g.events).events };
+        return { ...g, me: '', unsent: 0, opened: Date.now() };
+      });
+      if (saved.currency === g.currency) count++;
+    }
+    go('', true);
+    toast(`${plural(count, 'group')} restored.`);
+  }
+  return el;
+}
+
+// ---- History ----
+
+export function history(r) {
+  const group = readGroup(r.events);
+  const current = new Set(latestEvents(r.events).map((e) => e.i));
+  const seen = new Map();
+  const lines = r.events.map((e) => {
+    const before = seen.get(e.k + e.e);
+    if (e.v) seen.set(e.k + e.e, e.v);
+    const label = (v) => (v.r ? `payment of ${money(v.a, r.currency)}` : `${v.n}, ${money(v.a, r.currency)}`);
+    const what = e.k === 'g' ? `named the group ${e.v.n}`
+      : e.k === 'm' ? `${before ? 'changed' : 'added'} ${e.v.n}`
+      : !e.v ? `deleted ${before ? label(before) : 'an entry'}`
+      : before && label(before) !== label(e.v) ? `changed ${label(before)} to ${label(e.v)}`
+      : `${before ? 'changed' : 'added'} ${label(e.v)}`;
+    const restore = e.k === 'x' && e.v && !current.has(e.i) && button('Restore', async () => {
+      await record(r.id, { kind: 'x', id: e.e, value: e.v });
+      refresh();
+      toast('Restored.');
+    }, 'quiet', { 'aria-label': `Restore ${label(e.v)}` });
+    return h('li', {}, h('p', {}, `${e.b ? nameOrYou(r, group, e.b) : 'Start'}: ${what}`,
+      h('small', {}, new Date(e.w * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))), restore);
+  });
+  return page({ title: 'All changes', back: `g/${r.id}` },
+    h('p', {}, 'Every change this phone knows about, newest first.'),
+    h('ul', { class: 'changes' }, lines.reverse()));
+}
+
+// ---- Backup and about ----
+
+export async function backup() {
+  const records = await allGroups();
+  const last = lastBackup();
+  const save = async () => {
+    if (await sendFile(toFileText(records), `barabar-backup-${today()}.txt`)) {
+      noteBackup();
+      refresh();
+    }
+  };
+  return page({ title: 'Backup', back: '' },
+    h('p', {}, 'Your groups are stored only on this phone. Clearing the browser\'s data, losing the phone, or not opening Barabar for a long time on an iPhone can erase them. A backup file brings them back.'),
+    h('p', { class: 'note' }, last ? `Last backup: ${new Date(last).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : 'No backup saved yet.'),
+    h('div', { class: 'actions' },
+      records.length > 0 && button(`Save ${plural(records.length, 'group')}`, save, 'button main'),
+      link('open', 'Restore from a file', 'button')));
+}
+
+export function about() {
+  return page({ title: 'About', back: '' },
+    h('p', {}, 'Barabar means “equal” in Hindi. It splits shared costs without an account, a server, ads or a daily limit.'),
+    h('h2', {}, 'Where your data is'),
+    h('p', {}, 'On this phone, and in the links and files you send. The website only delivers the app. It never receives your groups, and the app is blocked from sending anything to other websites.'),
+    h('h2', {}, 'What it can\'t do'),
+    h('ul', { class: 'plain' },
+      h('li', {}, 'It doesn\'t sync by itself. Send the group again after you change something.'),
+      h('li', {}, 'It has no passwords. Anyone with a link can read that group and can send back changes. You see every change before you add it.'),
+      h('li', {}, 'It can\'t tell whether a UPI payment went through. You mark it as paid.')),
+    h('p', {}, 'Barabar is open source under the MIT licence. QR codes are made with qrcode-generator by Kazuhiko Arase, also MIT.'));
+}

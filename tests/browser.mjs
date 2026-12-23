@@ -1,0 +1,280 @@
+// Opens the real app as two separate phones and checks what people do with it.
+// Run: npm run test:browser   (uses the installed Chrome, or CHROME=/path)
+
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname } from 'node:path';
+import { chromium } from 'playwright-core';
+
+const root = new URL('../', import.meta.url);
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+let release = '';
+const server = createServer((req, res) => {
+  const path = new URL(req.url, 'http://x').pathname.replace(/^\/barabar\//, '') || 'index.html';
+  try {
+    let body = readFileSync(new URL(path, root));
+    if (path === 'sw.js' && release) body = body.toString().replace(/VERSION = '[^']+'/, `VERSION = '${release}'`);
+    res.writeHead(200, { 'content-type': types[extname(path)] ?? 'text/plain' }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}/barabar/`;
+const shots = new URL('test-shots/', root);
+mkdirSync(shots, { recursive: true });
+
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+const errors = [];
+async function phone(name, options = {}) {
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, locale: 'en-IN', hasTouch: true, reducedMotion: 'reduce', serviceWorkers: 'allow', ...options });
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(`${name}: ${m.text()}`));
+  page.on('request', (r) => !r.url().startsWith(base) && !/^(blob|data):/.test(r.url()) && errors.push(`${name} asked for ${r.url()}`));
+  await page.goto(base);
+  return page;
+}
+const click = (page, name) => page.getByRole('button', { name }).or(page.getByRole('link', { name })).first().click();
+const text = (page) => page.locator('#app').innerText();
+const has = (page, words) => page.getByText(words).first().waitFor();
+const linkOf = (page) => page.evaluate(async () => {
+  const { toLinkText } = await import('./js/codec.js');
+  const { getGroup } = await import('./js/store.js');
+  return `${location.origin}${location.pathname}#g=${await toLinkText(await getGroup(location.hash.split('/')[2]))}`;
+});
+const open = async (page, link) => { await page.goto('about:blank'); await page.goto(link); };
+const fits = async (page, where) => {
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  assert.ok(over <= 0, `${where} is ${over}px too wide`);
+  await page.screenshot({ path: new URL(`${where}.png`, shots).pathname });
+};
+async function add(page, amount, title, payer) {
+  await click(page, 'Add expense');
+  await page.getByLabel('Amount').fill(amount);
+  await page.getByLabel('What was it for?').fill(title);
+  if (payer) await page.getByLabel('Who paid?').selectOption({ label: payer });
+  await page.locator('form').getByRole('button', { name: 'Add expense' }).click();
+  await page.getByRole('link', { name: 'Add expense' }).waitFor();
+}
+
+const steps = [];
+const step = async (name, run) => {
+  const start = Date.now();
+  try {
+    await run();
+    steps.push(true);
+    console.log(`ok   ${name} (${Date.now() - start} ms)`);
+  } catch (error) {
+    steps.push(false);
+    console.log(`FAIL ${name}\n     ${String(error.message).split('\n').slice(0, 6).join('\n     ')}`);
+  }
+};
+
+const asha = await phone('Asha');
+const ravi = await phone('Ravi', { colorScheme: 'dark' });
+let group;
+
+await step('make a group and add an expense', async () => {
+  await fits(asha, 'home-empty');
+  await click(asha, 'New group');
+  await asha.getByLabel('Group name').fill('Goa trip');
+  await asha.getByLabel('Your name').fill('Asha');
+  await asha.getByLabel('Friend').nth(0).fill('Ravi');
+  await asha.getByLabel('Friend').nth(1).fill('Meena');
+  await fits(asha, 'new-group');
+  await click(asha, 'Create group');
+  await add(asha, '900', 'Dinner at the beach');
+  await has(asha, 'You get back ₹600');
+  group = new URL(asha.url()).hash;
+});
+
+await step('a friend opens the link and sees the same group', async () => {
+  await open(ravi, await linkOf(asha));
+  await has(ravi, 'Which one are you?');
+  await click(ravi, 'Add group to this phone');
+  await has(ravi, 'Choose your name first.');
+  await ravi.getByLabel('Ravi').check();
+  await fits(ravi, 'incoming-dark');
+  await click(ravi, 'Add group to this phone');
+  await has(ravi, 'You owe ₹300');
+});
+
+await step('both add something while apart, then both phones match', async () => {
+  await add(asha, '1,250.50', 'Hotel');
+  await add(ravi, '90', 'Taxi');
+  await open(ravi, await linkOf(asha));
+  await has(ravi, 'New: Hotel, ₹1,250.50');
+  await has(ravi, "They don't have 1 change that you have.");
+  await click(ravi, 'Add this change');
+  await ravi.getByRole('link', { name: 'Send 1 change' }).waitFor();
+  await open(asha, await linkOf(ravi));
+  await has(asha, 'New: Taxi, ₹90');
+  await click(asha, 'Add this change');
+  await click(asha, 'Settle up');
+  await click(ravi, 'Settle up');
+  for (const p of [asha, ravi]) await p.locator('.balances').waitFor();
+  // The top of the screen shows each person's own total, so compare what is below it.
+  const amounts = async (p) => (await p.locator('main').innerText()).match(/₹[\d,.]+/g).sort().join();
+  assert.equal(await amounts(asha), await amounts(ravi));
+  await fits(asha, 'settle');
+});
+
+await step('opening the same link again changes nothing', async () => {
+  const link = await linkOf(ravi);
+  await open(asha, link);
+  await has(asha, 'You already have everything in this link.');
+});
+
+await step('an edit and a delete made apart end the same on both phones', async () => {
+  for (const p of [asha, ravi]) await p.goto(`${base}${group}`);
+  await asha.getByRole('link', { name: /Hotel/ }).click();
+  await asha.getByLabel('Amount').fill('1500');
+  await click(asha, 'Save changes');
+  await ravi.getByRole('link', { name: /Hotel/ }).click();
+  await click(ravi, 'Delete');
+  await has(ravi, 'Deleted.');
+  const [a, b] = [await linkOf(asha), await linkOf(ravi)];
+  for (const [p, link] of [[asha, b], [ravi, a]]) {
+    await open(p, link);
+    const accept = p.getByRole('button', { name: /^Add (this|these) change/ });
+    await accept.or(p.getByRole('link', { name: 'Open the group' })).first().waitFor();
+    if (await accept.count()) await accept.click();
+    await p.goto(`${base}${group}`);
+    await p.getByRole('link', { name: 'Add expense' }).waitFor();
+  }
+  const rows = async (p) => (await p.locator('.ledger').innerText()).match(/₹[\d,.]+/g).length;
+  assert.equal(/Hotel/.test(await text(asha)), /Hotel/.test(await text(ravi)));
+  assert.equal(await rows(asha), await rows(ravi));
+});
+
+await step('undo brings a deleted expense back', async () => {
+  await ravi.getByRole('link', { name: /Taxi/ }).click();
+  await click(ravi, 'Delete');
+  await click(ravi, 'Undo');
+  await ravi.getByRole('link', { name: /Taxi/ }).waitFor();
+});
+
+await step('wrong input is refused with a reason', async () => {
+  await asha.goto(`${base}${group}/add`);
+  await asha.getByRole('button', { name: 'Add expense' }).click();
+  await has(asha, 'Enter an amount');
+  await asha.getByLabel('Amount').fill('1.250');
+  await has(asha, 'Check this amount.');
+  await asha.getByLabel('Amount').fill('100');
+  await asha.getByLabel('What was it for?').fill('Tea');
+  await asha.getByText('Exact', { exact: true }).click();
+  await asha.locator('.split input').first().fill('60');
+  await asha.getByRole('button', { name: 'Add expense' }).click();
+  await has(asha, '₹40 still to assign.');
+  await fits(asha, 'add-exact');
+});
+
+await step('paying with UPI and marking it as paid', async () => {
+  await ravi.goto(`${base}${group}/people`);
+  await ravi.locator('summary', { hasText: 'Asha' }).click();
+  const form = ravi.locator('li', { hasText: 'Asha' }).locator('form');
+  await form.getByLabel('UPI ID').fill('asha@okbank');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await has(ravi, 'Saved.');
+  await fits(ravi, 'people-dark');
+  await click(ravi, 'Settle up');
+  const href = await ravi.getByRole('link', { name: 'Open UPI app' }).getAttribute('href');
+  assert.match(href, /^upi:\/\/pay\?pa=asha@okbank&pn=Asha&am=\d+\.\d\d&cu=INR&tn=Goa%20trip$/);
+  await ravi.getByText('Show a QR code instead').click();
+  await ravi.waitForFunction(() => document.querySelector('.qr')?.naturalWidth > 50);
+  await fits(ravi, 'settle-dark');
+  while (await ravi.getByRole('button', { name: 'Mark as paid' }).count()) {
+    const before = await ravi.locator('.payment').count();
+    await ravi.getByRole('button', { name: 'Mark as paid' }).first().click();
+    await ravi.waitForFunction((n) => document.querySelectorAll('.payment').length < n, before);
+  }
+  await has(ravi, 'Everyone is even');
+});
+
+await step('a backup file restores everything on an empty phone', async () => {
+  await asha.goto(`${base}#/backup`);
+  const [file] = await Promise.all([asha.waitForEvent('download'), click(asha, 'Save 1 group')]);
+  const path = new URL('backup.txt', shots).pathname;
+  await file.saveAs(path);
+  const fresh = await phone('New phone');
+  await fresh.goto(`${base}#/open`);
+  await fresh.getByLabel('Or choose a file').setInputFiles(path);
+  await fresh.getByLabel('Asha').check();
+  await click(fresh, 'Add group to this phone');
+  await has(fresh, 'Dinner at the beach');
+  const other = new URL('other.txt', shots).pathname;
+  writeFileSync(other, '{"hello":1}');
+  await fresh.goto(`${base}#/open`);
+  await fresh.getByLabel('Or choose a file').setInputFiles(other);
+  await has(fresh, 'This is not a Barabar file.');
+  await fresh.context().close();
+});
+
+await step('names from a link are shown as plain text', async () => {
+  const link = await asha.evaluate(async () => {
+    const { toLinkText, newGroupId } = await import('./js/codec.js');
+    const { makeEvent, newId } = await import('./js/core.js');
+    const ev = [];
+    const bad = '<img src=x onerror=document.title=1>';
+    ev.push(makeEvent(ev, { kind: 'g', value: { n: bad } }));
+    ev.push(makeEvent(ev, { kind: 'm', id: newId(8), value: { n: bad } }));
+    return `${location.origin}${location.pathname}#g=${await toLinkText({ id: newGroupId(), currency: 'INR', events: ev })}`;
+  });
+  await open(asha, link);
+  await has(asha, 'Which one are you?');
+  assert.equal(await asha.locator('main img').count(), 0);
+  await open(asha, `${link.slice(0, -30)}`);
+  await has(asha, 'damaged or was cut short');
+});
+
+await step('works with no internet', async () => {
+  await asha.goto(base);
+  await asha.evaluate(() => navigator.serviceWorker.ready);
+  await asha.waitForFunction(async () => (await caches.keys()).some((k) => k.startsWith('barabar-')));
+  await asha.reload();
+  await asha.context().setOffline(true);
+  await asha.reload();
+  await has(asha, 'Goa trip');
+  await asha.goto(`${base}${group}`);
+  await add(asha, '55', 'Coconut water');
+  await click(asha, /^Send/);
+  await asha.getByText('Show a QR code').click();
+  await asha.waitForFunction(() => document.querySelector('.qr')?.naturalWidth > 50);
+  await fits(asha, 'share-offline');
+  await asha.context().setOffline(false);
+});
+
+await step('a new release is offered and then used', async () => {
+  release = '9.9.9';
+  await asha.goto(base);
+  await asha.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+  await asha.getByRole('button', { name: 'Update' }).click();
+  await asha.waitForFunction(async () => (await caches.keys()).join() === 'barabar-9.9.9');
+  await has(asha, 'Goa trip');
+});
+
+await step('nothing overflows on a small phone with large text', async () => {
+  const small = await phone('Small');
+  await small.setViewportSize({ width: 320, height: 568 });
+  await open(small, await (async () => { await asha.goto(`${base}${group}`); return linkOf(asha); })());
+  await small.getByLabel('Asha').check();
+  await click(small, 'Add group to this phone');
+  await small.evaluate(() => (document.documentElement.style.fontSize = '125%'));
+  for (const part of ['', '/settle', '/people', '/add', '/share', '/history', '/pay']) {
+    await small.goto(`${base}${group}${part}`);
+    await small.locator('h1').waitFor();
+    await small.waitForTimeout(80);
+    await fits(small, `small${part.replace('/', '-')}`);
+  }
+  await small.context().close();
+});
+
+await step('no errors, and no request left the site', async () => assert.deepEqual(errors, []));
+
+await browser.close();
+server.close();
+console.log(`${steps.filter(Boolean).length} of ${steps.length} passed`);
+process.exit(steps.every(Boolean) ? 0 : 1);
