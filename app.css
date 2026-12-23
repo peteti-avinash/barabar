@@ -51,6 +51,7 @@ form { display: grid; gap: 18px; }
 .hint { padding: 12px 14px; border-left: 3px solid var(--thread); background: var(--sheet); }
 .foot { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .foot a { padding: 10px 0; }
+.payment .note { margin-bottom: 10px; }
 .steps.plain { list-style: decimal; }
 .stack { display: grid; justify-items: end; }
 .plain { list-style: disc; padding-left: 1.2rem; display: grid; gap: 6px; }

@@ -289,6 +289,48 @@ await step('a backup file restores everything on an empty phone', async () => {
   await fresh.context().close();
 });
 
+await step('leaving in the middle of reading blocks nothing, and a failed save is not silent', async () => {
+  const uma = await phone('Uma');
+  assert.equal(await uma.title(), 'Barabar: split group expenses offline');
+  await click(uma, 'New group');
+  await uma.getByLabel('Group name').fill('Hostel');
+  await uma.getByLabel('Your name').fill('Uma');
+  await uma.getByLabel('Friend').first().fill('Vik');
+  await click(uma, 'Create group');
+  await has(uma, 'No expenses yet');
+  const result = await uma.evaluate(async () => {
+    const { allGroups, changeGroup } = await import('./js/store.js');
+    await allGroups();
+    const read = allGroups().then(() => 'finished', () => 'cancelled');
+    const write = changeGroup('aaaaaaaaaaaaaaaa', () => null).then(() => 'finished', () => 'cancelled');
+    await Promise.resolve();
+    await Promise.resolve();
+    dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    return [await read, await write, (await allGroups()).length];
+  });
+  assert.deepEqual(result, ['cancelled', 'finished', 1]);
+
+  await click(uma, 'Add expense');
+  await uma.getByLabel('Amount').fill('10');
+  await uma.getByLabel('What was it for?').fill('Tea');
+  await uma.evaluate(() => {
+    const real = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function () {
+      IDBDatabase.prototype.transaction = real;
+      throw new Error('test: storage is broken');
+    };
+  });
+  const save = () => uma.locator('form').getByRole('button', { name: 'Add expense' }).click();
+  await save();
+  await has(uma, 'That could not be saved.');
+  await save();
+  await has(uma, 'You get back ₹5');
+  await uma.context().close();
+  const others = errors.filter((e) => !e.includes('test: storage is broken'));
+  assert.ok(others.length < errors.length);
+  errors.splice(0, errors.length, ...others);
+});
+
 await step('several people can pay for one expense', async () => {
   const noor = await phone('Noor');
   await click(noor, 'New group');

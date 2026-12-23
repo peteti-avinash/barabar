@@ -19,7 +19,7 @@ Split group expenses offline. No account, no server, no ads, no daily limit.
 - For groups in rupees, a button that opens your UPI app with the amount filled in. This is new and not yet tried with every UPI app. Some may refuse it, and then the UPI ID is there to type in.
 - Keeps every change your phone has seen, so a deleted or wrongly edited expense can be brought back.
 - Brings a group over from Splitwise with the same balances (see below).
-- Works with no internet. Made for phones first. Tested so far in Chrome only: reports from iPhones and other browsers are welcome.
+- Works with no internet. Made for phones first. Tested in Chrome, Firefox and WebKitGTK (the engine Safari is built on) on a computer. Reports from real phones are welcome.
 
 ## How sharing works
 

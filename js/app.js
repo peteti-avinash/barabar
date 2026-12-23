@@ -47,6 +47,12 @@ async function show({ keepPlace = false } = {}) {
 }
 
 addEventListener('hashchange', () => show());
+addEventListener('unhandledrejection', (event) => {
+  console.error(event.reason);
+  toast('That could not be saved. Close Barabar, open it again and retry.');
+});
+// A page that Safari kept frozen may be out of date when somebody comes back.
+addEventListener('pageshow', (event) => event.persisted && !isForm && show({ keepPlace: true }));
 addEventListener('barabar:refresh', () => show({ keepPlace: true }));
 // A change made in another tab. Don't redraw a form somebody is filling in.
 onOtherTab(() => !isForm && show({ keepPlace: true }));

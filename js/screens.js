@@ -31,7 +31,7 @@ const showDate = (date) =>
 const link = (path, text, cls) => h('a', { href: `#/${path}`, class: cls }, text);
 const button = (text, onclick, cls = 'button', props = {}) => h('button', { type: 'button', class: cls, onclick, ...props }, text);
 
-function page({ title, back, cover, tools, form = false }, ...body) {
+function page({ title, back, cover, tools, form = false, home = false }, ...body) {
   const top = h('header', { class: 'cover' },
     h('div', { class: 'cover-in' },
       h('div', { class: 'bar' },
@@ -40,7 +40,7 @@ function page({ title, back, cover, tools, form = false }, ...body) {
           onclick: () => location.hash === `#/${back}` && refresh() }, '‹'),
         h('h1', {}, title), tools),
       cover));
-  return { title, form, el: h('div', {}, top, h('main', { class: 'page' }, ...body)) };
+  return { title: home ? '' : title, form, el: h('div', {}, top, h('main', { class: 'page' }, ...body)) };
 }
 
 /** Saves one change made on this phone and counts it as not sent yet. */
@@ -129,7 +129,7 @@ export async function home() {
   });
   const changes = records.reduce((n, r) => n + r.events.length, 0);
   const backupDue = changes > 15 && Date.now() - lastBackup() > 14 * 864e5;
-  return page({ title: 'Barabar', cover: h('p', { class: 'tagline' }, 'Shared costs, made even.') },
+  return page({ title: 'Barabar', home: true, cover: h('p', { class: 'tagline' }, 'Shared costs, made even.') },
     records.length
       ? h('ul', { class: 'ledger' }, list)
       : h('div', { class: 'empty' },
@@ -150,7 +150,7 @@ export function missing() {
 
 export function failed() {
   return page({ title: 'Something went wrong', back: '' },
-    h('p', {}, 'Barabar could not read its storage. Private browsing windows can block it. Try a normal window.'));
+    h('p', {}, 'Barabar could not read its storage. Close it and open it again. If that doesn\'t help, you may be in a private window, which can block it.'));
 }
 
 // ---- New group ----
@@ -226,7 +226,7 @@ function sendBar(r) {
 
 export async function expenses(r) {
   const group = readGroup(r.events);
-  changeGroup(r.id, (g) => g && { ...g, opened: Date.now() }, { quiet: true });
+  changeGroup(r.id, (g) => g && { ...g, opened: Date.now() }, { quiet: true }).catch(() => {});
   let month = '';
   const rows = group.expenses.flatMap((x) => {
     const heading = x.date.slice(0, 7);

@@ -1,6 +1,6 @@
 // Keeps a copy of the whole app, so that it opens without internet.
 // Raise VERSION with every release: phones then offer the update.
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const CACHE = `barabar-${VERSION}`;
 const FILES = [
   './', 'app.css', 'manifest.webmanifest',
