@@ -460,7 +460,10 @@ await step('a new release is offered and then used', async () => {
   release = '9.9.9';
   await asha.goto(base);
   await asha.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+  // The page loads again by itself. Wait for that, or it interrupts the next step.
+  await asha.evaluate(() => { window.beforeUpdate = true; });
   await asha.getByRole('button', { name: 'Update' }).click();
+  await asha.waitForFunction(() => !window.beforeUpdate && document.readyState === 'complete');
   await asha.waitForFunction(async () => (await caches.keys()).join() === 'barabar-9.9.9');
   await has(asha, 'Goa trip');
 });
