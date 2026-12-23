@@ -96,6 +96,24 @@ test('parts of a unit are rounded where a currency has none', () => {
   assert.deepEqual(build(part).balances, part.balances);
 });
 
+test('amounts with a decimal comma, also where a currency has no or three decimals', () => {
+  const sheet = read('2026-12-01,Cena,Food,"1000,00",CLP,"666,67","-333,33","-333,34"', '2026-12-01,Hotel,Food,"1.200,50",CLP,"1.200,50","-1.200,50","0,00"',
+    '2026-12-01,Dates,Food,"9,000",TND,"3,605","-3,605","0,000"', '2026-12-01,Tea,Food,"90,00",INR,"60,00","-30,00","-30,00"');
+  assert.deepEqual(sheet.parts.map((p) => [p.currency, p.balances]), [['CLP', [1867, -1534, -333]], ['TND', [3605, -3605, 0]], ['INR', [6000, -3000, -3000]]]);
+  assert.deepEqual(read('2026-12-01,Cena,Food,"2,500",CLP,"1,250","-1,250",0').parts[0].balances, [1250, -1250, 0]);
+});
+
+test('three digits after a dot are refused where a currency has no decimals', () => {
+  assert.throws(() => read('2026-12-01,Sushi,Food,1.250,JPY,1.250,-1.250,0'), { message: 'line' });
+  assert.throws(() => read('2026-12-01,Sushi,Food,900,JPY,lots,-300,0'), { message: 'line' });
+});
+
+test('rounding alone is not reported as a missing entry', () => {
+  const rows = Array.from({ length: 3 }, () => '2026-12-01,Cena,Food,200.80,CLP,100.40,-100.40,0.00');
+  assert.deepEqual(read(...rows, '2026-12-05,Total balance, , ,CLP,301.20,-301.20,0.00').parts[0].differs, []);
+  assert.deepEqual(read(...rows, '2026-12-05,Total balance, , ,CLP,401.20,-401.20,0.00').parts[0].differs.map((d) => d.name), ['Asha', 'Ravi']);
+});
+
 test('names that Barabar could not keep apart are changed', () => {
   const text = `Date,Description,Category,Cost,Currency,Asha,asha,,${'x'.repeat(80)}\n2026-12-01,Tea,Food,4.00,INR,3.00,-1.00,-1.00,-1.00`;
   const { people } = readSplitwise(text).parts[0];

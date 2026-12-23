@@ -733,7 +733,7 @@ function sheetReview({ parts, unknown }, fileName = '') {
   const radios = uid();
   const people = [...new Set(parts.flatMap((p) => p.people))];
   const standing = (person) => parts.map((p) => [p.balances[p.people.indexOf(person)] ?? 0, p.currency]).filter(([n]) => n)
-    .map(([n, currency]) => h('span', { class: n > 0 ? 'gets' : 'owes' }, `${n > 0 ? 'gets back' : 'owes'} ${money(Math.abs(n), currency)}`));
+    .map(([n, currency]) => h('span', { class: n > 0 ? 'gets' : 'owes' }, `${n > 0 ? 'gets back' : 'owes'} ${money(Math.abs(n), currency)}${parts.length > 1 ? ` ${currency}` : ''}`));
   const rows = people.filter((p) => p !== OUTSIDER).map((person, n) => {
     const id = uid();
     const amounts = standing(person);

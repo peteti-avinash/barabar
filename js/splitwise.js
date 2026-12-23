@@ -52,18 +52,24 @@ function readRows(text, separator) {
 
 /**
  * Like parseAmount, but zero and minus are fine, and a dot is always the
- * decimal point. Currencies without decimals are rounded.
+ * decimal point. `comma` says that this file uses a comma for it. Currencies
+ * without decimals are rounded.
  */
-function readAmount(text, currency) {
+function readAmount(text, currency, comma) {
   const s = text.replace(/\s/g, '');
   const digits = s.replace(/^[-+]/, '');
   if (/^0*([.,]0*)?$/.test(digits)) return 0;
-  const plain = /^(\d+)\.(\d+)$/.exec(digits);
+  const decimals = decimalsOf(currency);
+  const plain = /^(\d+)\.(\d+)$/.exec(comma && decimals === 3 ? digits.replace(/^(\d+),(\d{3})$/, '$1.$2') : digits);
   let amount;
-  if (plain) {
+  if (!decimals) {
+    amount = parseAmount(digits, currency);
+    // Not 1.250, which could be one or a thousand.
+    const hundredths = amount === null && !(plain?.[2].length > 2) ? parseAmount(digits, 'INR') : null;
+    if (hundredths !== null) amount = Math.round(hundredths / 100);
+  } else if (plain) {
     const part = plain[2].replace(/0+$/, '');
-    if (part && !decimalsOf(currency)) amount = Math.round(Number(digits));
-    else amount = part.length > decimalsOf(currency) ? null : Number(plain[1] + part.padEnd(decimalsOf(currency), '0'));
+    amount = part.length > decimals ? null : Number(plain[1] + part.padEnd(decimals, '0'));
   } else amount = parseAmount(digits, currency);
   if (amount === null || amount > MAX_AMOUNT) return null;
   return s[0] === '-' ? -amount : amount;
@@ -99,6 +105,8 @@ export function readSplitwise(text) {
   if (rows.length > MAX_ROWS || head.length - FIXED > MAX_PEOPLE) throw new ReadError('toobig');
 
   const names = cleanNames(head.slice(FIXED));
+  const amounts = rows.flatMap(({ cells }) => cells.slice(FIXED).map((c) => c.trim()));
+  const comma = amounts.some((c) => /,\d{1,2}$/.test(c)) || !amounts.some((c) => c.includes('.'));
   const parts = new Map();
   const unknown = new Set();
   for (const { line, cells } of rows) {
@@ -112,13 +120,15 @@ export function readSplitwise(text) {
     }
     if (!parts.has(currency)) parts.set(currency, { currency, people: [...names], entries: [], skipped: 0, slack: 0, total: null });
     const part = parts.get(currency);
-    const nets = names.map((_, n) => readAmount(cells[FIXED + n], currency));
+    const nets = names.map((_, n) => readAmount(cells[FIXED + n], currency, comma));
     if (nets.includes(null)) throw badLine(line);
+    // Each rounded line can be one off from the total that Splitwise shows.
+    if (!decimalsOf(currency) && cells.slice(FIXED).some((c) => /[.,](?!0+$)\d+$/.test(c.trim()))) part.slack++;
     if (!cells[3].trim()) {
       part.total = nets;
       continue;
     }
-    const cost = readAmount(cells[3], currency);
+    const cost = readAmount(cells[3], currency, comma);
     const date = cells[0].trim().slice(0, 10);
     if (cost === null || !isDate(date)) throw badLine(line);
 
