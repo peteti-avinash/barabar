@@ -68,6 +68,13 @@ test('the total row is only a check', () => {
   assert.deepEqual(bad.differs.map((d) => d.name), ['Asha', 'Ravi']);
 });
 
+test('decimal commas, headings in another language and a total without a currency', () => {
+  const text = 'Datum,Beschreibung,Kategorie,Kosten,Währung,Asha,Ravi\n2026-12-01,Brot,Allgemein,"7,2",EUR,"3,60","-3,60"\n2026-12-02,Ausgleich,Zahlung,"3,60",EUR,"-3,60","3,60"\n,,,,,"0,00","0,00"\n';
+  const { group, balances } = build(readSplitwise(text).parts[0]);
+  assert.deepEqual(group.expenses.map((x) => [x.amount, x.repayment]), [[360, true], [720, false]]);
+  assert.deepEqual(balances, [0, 0]);
+});
+
 test('rounding goes to the payer, and a missing person is added', () => {
   const near = read('2026-12-01,Tea,Food,10.00,INR,6.67,-3.33,-3.33').parts[0];
   assert.deepEqual([near.people.length, near.balances], [3, [666, -333, -333]]);

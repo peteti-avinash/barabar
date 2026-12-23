@@ -99,6 +99,8 @@ export function readSplitwise(text) {
   const unknown = new Set();
   for (const { line, cells } of rows) {
     const currency = cells[4]?.trim();
+    // Some exports end in a total without a currency, which can't be checked.
+    if (cells.slice(0, FIXED).every((c) => !c.trim())) continue;
     if (!/^[A-Z]{3}$/.test(currency) || cells.length < head.length) throw badLine(line);
     if (!CURRENCIES.includes(currency)) {
       unknown.add(currency);

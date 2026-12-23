@@ -274,11 +274,8 @@ export function expenseForm(r, itemId) {
     value: old ? toPlain(old.amount, r.currency) : '', 'data-focus': !old, oninput: () => update() }));
   const title = field('What was it for?', h('input', { maxlength: 120, autocomplete: 'off', placeholder: 'Dinner', value: old?.title ?? '' }));
   const payer = field('Who paid?', h('select', {}, people.map((m) => h('option', { value: m.id }, name(m)))));
+  if (people.length > 1) payer.input.append(h('option', { value: SEVERAL }, 'Several people'));
   const payers = people.map((m) => m.id).filter((p) => old?.paid[p]);
-  if (payers.length > 1) {
-    payer.input.prepend(h('option', { value: SEVERAL }, plural(payers.length, 'person', 'people')));
-    payer.say(payers.map((p) => `${nameOf(group, p)} ${money(old.paid[p], r.currency)}`).join(', '));
-  }
   payer.input.value = payers.length > 1 ? SEVERAL : old ? payers[0] : r.me && people.some((m) => m.id === r.me) ? r.me : people[0].id;
   const date = field('Date', h('input', { type: 'date', value: old?.date ?? today() }));
 
@@ -288,6 +285,16 @@ export function expenseForm(r, itemId) {
     sh: new Map(people.map((m) => [m.id, old?.split.m === 'sh' ? String(old.split.v[m.id] ?? 0) : '1'])),
     ex: new Map(people.map((m) => [m.id, old?.split.m === 'ex' && old.split.v[m.id] ? toPlain(old.split.v[m.id], r.currency) : '']))
   };
+
+  const paidBy = new Map(people.map((m) => [m.id, payers.length > 1 && old.paid[m.id] ? toPlain(old.paid[m.id], r.currency) : '']));
+  const payerNote = h('p', { class: 'note', role: 'status' });
+  const payerBox = h('fieldset', {}, h('legend', {}, 'Who paid how much?'),
+    h('ul', { class: 'split' }, people.map((m) => {
+      const inputId = uid();
+      return h('li', {}, h('label', { for: inputId }, `${name(m)} paid`), h('input', { id: inputId, inputmode: 'decimal', class: 'small', autocomplete: 'off', placeholder: '0', value: paidBy.get(m.id),
+        oninput: (e) => { paidBy.set(m.id, e.target.value); update(); } }));
+    })), payerNote);
+  payer.input.addEventListener('change', () => update());
 
   const rows = h('ul', { class: 'split' });
   const splitNote = h('p', { class: 'note', role: 'status' });
@@ -308,8 +315,26 @@ export function expenseForm(r, itemId) {
     update();
   }
 
+  /** Amounts typed for each person, or the reason why they can't be saved. */
+  function readExact(typed, total, none) {
+    const v = {};
+    for (const m of people) {
+      const value = typed.get(m.id);
+      if (/^[0.,\s]*$/.test(value)) continue;
+      const n = parseAmount(value, r.currency);
+      if (!n) return { reason: `Check the amount for ${m.name}.` };
+      v[m.id] = n;
+    }
+    if (!Object.keys(v).length) return { reason: none };
+    const left = total ? total - Object.values(v).reduce((a, b) => a + b, 0) : 0;
+    if (left) return { reason: left > 0 ? `${money(left, r.currency)} still to assign.` : `${money(-left, r.currency)} too much assigned.` };
+    return { v };
+  }
+
   /** The split as it would be saved, or the reason why it can't be. */
   function readSplit(total) {
+    const none = 'Choose at least one person to split it with.';
+    if (mode === 'ex') return readExact(values.ex, total, none);
     const v = {};
     for (const m of people) {
       const value = values[mode].get(m.id);
@@ -318,18 +343,8 @@ export function expenseForm(r, itemId) {
         if (!/^\d{1,4}$/.test(value.trim())) return { reason: `Shares are whole numbers, such as 1 or 2. Check ${m.name}.` };
         v[m.id] = Number(value);
       }
-      if (mode === 'ex' && !/^[0.,\s]*$/.test(value)) {
-        const n = parseAmount(value, r.currency);
-        if (!n) return { reason: `Check the amount for ${m.name}.` };
-        v[m.id] = n;
-      }
     }
-    if (!Object.keys(v).length) return { reason: 'Choose at least one person to split it with.' };
-    if (mode === 'ex' && total) {
-      const left = total - Object.values(v).reduce((a, b) => a + b, 0);
-      if (left) return { v, reason: left > 0 ? `${money(left, r.currency)} still to assign.` : `${money(-left, r.currency)} too much assigned.` };
-    }
-    return { v };
+    return Object.keys(v).length ? { v } : { reason: none };
   }
 
   function update() {
@@ -341,7 +356,14 @@ export function expenseForm(r, itemId) {
     for (const [person, el] of shares) el.textContent = parts.has(person) ? money(parts.get(person), r.currency) : '';
     splitNote.textContent = reason ?? '';
     splitNote.className = 'note';
+    payerBox.hidden = payer.input.value !== SEVERAL;
+    payerNote.textContent = payerBox.hidden ? '' : readPaid(total).reason ?? '';
+    payerNote.className = 'note';
   }
+
+  const readPaid = (total) => (payer.input.value === SEVERAL
+    ? readExact(paidBy, total, 'Write down what each person paid.')
+    : { v: { [payer.input.value]: total } });
 
   const picker = h('div', { class: 'modes' }, MODES.map(([value, text]) => {
     const inputId = uid();
@@ -360,25 +382,25 @@ export function expenseForm(r, itemId) {
     if (!what) return title.input.focus();
     date.say(isDate(date.input.value) ? undefined : 'Choose a date.', !isDate(date.input.value));
     if (!isDate(date.input.value)) return date.input.focus();
+    const paid = readPaid(total);
+    if (paid.reason) {
+      payerNote.className = 'problem';
+      payerNote.textContent = paid.reason;
+      return payerBox.querySelector('input').focus();
+    }
     const { v, reason } = readSplit(total);
     if (reason) {
       splitNote.className = 'problem';
       splitNote.textContent = reason;
       return (rows.querySelector('input.small') ?? rows.querySelector('input')).focus();
     }
-    const several = payer.input.value === SEVERAL;
-    if (several && total !== old.amount) {
-      payer.say('To change the amount, choose one person who paid.', true);
-      return payer.input.focus();
-    }
-    const paid = several ? old.paid : { [payer.input.value]: total };
-    await record(r.id, { kind: 'x', id, value: { n: what, a: total, d: date.input.value, p: paid, s: { m: mode, v } } });
+    await record(r.id, { kind: 'x', id, value: { n: what, a: total, d: date.input.value, p: paid.v, s: { m: mode, v } } });
     go(`g/${r.id}`, true);
   };
 
   drawRows();
   return page({ title: old ? 'Edit expense' : 'Add expense', back: `g/${r.id}`, form: true },
-    h('form', { onsubmit: save, novalidate: true }, amount.el, title.el, h('div', { class: 'pair' }, payer.el, date.el),
+    h('form', { onsubmit: save, novalidate: true }, amount.el, title.el, h('div', { class: 'pair' }, payer.el, date.el), payerBox,
       h('fieldset', {}, h('legend', {}, 'Split'), picker, rows, splitNote),
       h('button', { class: 'button main' }, old ? 'Save changes' : 'Add expense'),
       old && deleteButton(r, id)));
@@ -691,7 +713,7 @@ export function fromSplitwise() {
   } }), 'A file that ends in .csv. It is read on this phone and not sent anywhere.');
   return page({ title: 'From Splitwise', back: '', form: true },
     h('ol', { class: 'plain steps' },
-      h('li', {}, 'In Splitwise, open the group and its settings, and choose “Export as spreadsheet”.'),
+      h('li', {}, 'On the Splitwise website, open the group and choose “Export as spreadsheet”. In the app, look in the settings of the group.'),
       h('li', {}, 'Save the file on this phone, then choose it here.')),
     file.el,
     h('p', { class: 'note' }, 'Only one of you needs to do this. Afterwards, share the group from Barabar and the others have it too.'));

@@ -166,7 +166,7 @@ await step('wrong input is refused with a reason', async () => {
   await asha.getByLabel('Amount').fill('100');
   await asha.getByLabel('What was it for?').fill('Tea');
   await asha.getByText('Exact', { exact: true }).click();
-  await asha.locator('.split input').first().fill('60');
+  await asha.locator('.split input:visible').first().fill('60');
   await asha.getByRole('button', { name: 'Add expense' }).click();
   await has(asha, '₹40 still to assign.');
   await fits(asha, 'add-exact');
@@ -289,6 +289,39 @@ await step('a backup file restores everything on an empty phone', async () => {
   await fresh.context().close();
 });
 
+await step('several people can pay for one expense', async () => {
+  const noor = await phone('Noor');
+  await click(noor, 'New group');
+  await noor.getByLabel('Group name').fill('Flat');
+  await noor.getByLabel('Your name').fill('Noor');
+  await noor.getByLabel('Friend').first().fill('Sam');
+  await click(noor, 'Create group');
+  await click(noor, 'Add expense');
+  assert.equal(await noor.getByLabel('Noor (you) paid').isVisible(), false);
+  await noor.getByLabel('Amount').fill('900');
+  await noor.getByLabel('What was it for?').fill('Rent');
+  await noor.getByLabel('Who paid?').selectOption({ label: 'Several people' });
+  const save = () => noor.locator('form').getByRole('button', { name: /Add expense|Save changes/ }).click();
+  await save();
+  await has(noor, 'Write down what each person paid.');
+  await noor.getByLabel('Noor (you) paid').fill('700');
+  await has(noor, '₹200 still to assign.');
+  await fits(noor, 'several-new');
+  await save();
+  await noor.getByLabel('Sam paid').fill('200');
+  await save();
+  await has(noor, 'You get back ₹250');
+  await has(noor, '2 people paid');
+  await noor.getByText('Rent').click();
+  await noor.getByLabel('Amount').fill('1000');
+  await save();
+  await has(noor, '₹100 still to assign.');
+  await noor.getByLabel('Who paid?').selectOption({ label: 'Sam' });
+  await save();
+  await has(noor, 'You owe ₹500');
+  await noor.context().close();
+});
+
 await step('a Splitwise export becomes a group with the same balances', async () => {
   const sheet = (name, ...rows) => {
     const path = new URL(name, shots).pathname;
@@ -327,14 +360,9 @@ await step('a Splitwise export becomes a group with the same balances', async ()
 
   // Two people paid for the boat. Changing its title must not change that.
   await kiran.getByText('Boat').click();
-  await has(kiran, 'Asha K. ₹55, Ravi ₹45');
+  assert.equal(await kiran.getByLabel('Asha K. (you) paid').inputValue(), '55.00');
+  assert.equal(await kiran.getByLabel('Ravi paid').inputValue(), '45.00');
   await fits(kiran, 'several-payers');
-  await kiran.getByLabel('Amount').fill('200');
-  await kiran.getByLabel('Meena').fill('150');
-  await click(kiran, 'Save changes');
-  await has(kiran, 'To change the amount, choose one person who paid.');
-  await kiran.getByLabel('Amount').fill('100');
-  await kiran.getByLabel('Meena').fill('50');
   await kiran.getByLabel('What was it for?').fill('Boat ride');
   await click(kiran, 'Save changes');
   await has(kiran, 'Boat ride');
