@@ -50,7 +50,10 @@ function readRows(text, separator) {
   return rows;
 }
 
-/** Like parseAmount, but zero and minus are fine, and a dot is always the decimal point. */
+/**
+ * Like parseAmount, but zero and minus are fine, and a dot is always the
+ * decimal point. Currencies without decimals are rounded.
+ */
 function readAmount(text, currency) {
   const s = text.replace(/\s/g, '');
   const digits = s.replace(/^[-+]/, '');
@@ -59,7 +62,8 @@ function readAmount(text, currency) {
   let amount;
   if (plain) {
     const part = plain[2].replace(/0+$/, '');
-    amount = part.length > decimalsOf(currency) ? null : Number(plain[1] + part.padEnd(decimalsOf(currency), '0'));
+    if (part && !decimalsOf(currency)) amount = Math.round(Number(digits));
+    else amount = part.length > decimalsOf(currency) ? null : Number(plain[1] + part.padEnd(decimalsOf(currency), '0'));
   } else amount = parseAmount(digits, currency);
   if (amount === null || amount > MAX_AMOUNT) return null;
   return s[0] === '-' ? -amount : amount;

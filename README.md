@@ -15,6 +15,7 @@ Split group expenses offline. No account, no server, no ads, no daily limit.
 ## What it does
 
 - Splits equally, by shares, or by exact amounts. Every paisa is accounted for. Several people can pay for one expense.
+- Knows about 150 currencies. Each group uses one.
 - Shows who owes whom, and a short list of payments that settles everything.
 - For groups in rupees, a button that opens your UPI app with the amount filled in. This is new and not yet tried with every UPI app. Some may refuse it, and then the UPI ID is there to type in.
 - Keeps every change your phone has seen, so a deleted or wrongly edited expense can be brought back.
@@ -42,7 +43,7 @@ If you want phones to sync automatically, try [Spliit](https://github.com/spliit
 2. In Barabar, choose "Bring a group from Splitwise" and pick that file. It is read on your phone and not sent anywhere.
 3. Compare the balances, choose your name and create the group. Then share it, so that only one of you has to do this.
 
-The file says how much each entry changed everybody's balance, not who paid what. Barabar works out the payer from that. Balances match, but when several people paid for one entry, the amounts they paid may differ from what was typed in Splitwise. Categories, notes and receipts are not brought over.
+The file says how much each entry changed everybody's balance, not who paid what. Barabar works out the payer from that. Balances match, but when several people paid for one entry, the amounts they paid may differ from what was typed in Splitwise. In a currency without decimals, such as the Chilean peso, parts of a unit are rounded. Categories, notes and receipts are not brought over.
 
 The import was written from sample files. If yours doesn't open or a balance is different, please open an issue (without your real names).
 

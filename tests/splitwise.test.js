@@ -84,10 +84,16 @@ test('rounding goes to the payer, and a missing person is added', () => {
 });
 
 test('each currency becomes its own group, and an unknown one is named', () => {
-  const sheet = read('2026-12-01,Tea,Food,90.00,INR,60.00,-30.00,-30.00', '2026-12-01,Sushi,Food,900,JPY,600.0,-300.00,-300', '2026-12-01,Soup,Food,90.00,HUF,60.00,-30.00,-30.00',
+  const sheet = read('2026-12-01,Tea,Food,90.00,INR,60.00,-30.00,-30.00', '2026-12-01,Sushi,Food,900,JPY,600.0,-300.00,-300', '2026-12-01,Soup,Food,90.00,HRK,60.00,-30.00,-30.00',
     '2026-12-02,Own coffee,Food,5.00,INR,0.00,0.00,0.00');
   assert.deepEqual(sheet.parts.map((p) => [p.currency, p.balances, p.skipped]), [['INR', [6000, -3000, -3000], 1], ['JPY', [600, -300, -300], 0]]);
-  assert.deepEqual(sheet.unknown, ['HUF']);
+  assert.deepEqual(sheet.unknown, ['HRK']);
+});
+
+test('parts of a unit are rounded where a currency has none', () => {
+  const [part] = read('2026-12-01,Cena,Food,1000.00,CLP,666.67,-333.33,-333.34', '2026-12-02,Taxi,Fun,500.5,CLP,-250.25,250.25,0.00').parts;
+  assert.deepEqual([part.people.length, part.balances, part.differs], [3, [416, -83, -333], []]);
+  assert.deepEqual(build(part).balances, part.balances);
 });
 
 test('names that Barabar could not keep apart are changed', () => {

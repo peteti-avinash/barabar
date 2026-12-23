@@ -6,7 +6,7 @@ import {
 } from './core.js';
 import { field, h, toast, uid } from './dom.js';
 import { explain, moneyIn } from './explain.js';
-import { CURRENCIES, parseAmount, toPlain } from './money.js';
+import { currencyNames, parseAmount, toPlain } from './money.js';
 import { OUTSIDER, readSplitwise, toEvents } from './splitwise.js';
 import { allGroups, changeGroup, getGroup, keepData, lastBackup, noteBackup } from './store.js';
 
@@ -118,8 +118,10 @@ function reveal(text, make) {
 
 // ---- All groups ----
 
+const latestFirst = async () => (await allGroups()).sort((a, b) => (b.opened || 0) - (a.opened || 0));
+
 export async function home() {
-  const records = (await allGroups()).sort((a, b) => (b.opened || 0) - (a.opened || 0));
+  const records = await latestFirst();
   const list = records.map((r) => {
     const group = readGroup(r.events);
     const mine = r.me ? balanceText(readBalances(group).get(r.me) ?? 0, r.currency) : plural(group.members.size, 'person', 'people');
@@ -155,9 +157,11 @@ export function failed() {
 
 // ---- New group ----
 
-export function newGroup() {
+export async function newGroup() {
+  const usual = (await latestFirst())[0]?.currency ?? 'INR';
   const name = field('Group name', h('input', { maxlength: 60, autocomplete: 'off', placeholder: 'Goa trip', 'data-focus': true }));
-  const currency = field('Currency', h('select', {}, CURRENCIES.map((c) => h('option', { value: c }, c))),
+  const currency = field('Currency', h('select', {}, currencyNames().map(({ code, name }) =>
+    h('option', { value: code, selected: code === usual }, name === code ? code : `${name} (${code})`))),
     'This stays the same for the whole group.');
   const people = h('div', { class: 'names' });
   const addPerson = (label, focus) => {

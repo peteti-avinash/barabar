@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { findLinkText, fromFileText, fromLinkText, newGroupId, ReadError, toFileText, toLinkText } from '../js/codec.js';
 import { ID, makeEvent, newId, readGroup } from '../js/core.js';
 
@@ -61,7 +61,19 @@ test('refuses the whole link when one entry is not valid', async () => {
 });
 
 test('asks for an update when the link comes from a newer version', async () => {
-  await refuses(fromLinkText(pack({ v: 2 })), 'newer');
+  await refuses(fromLinkText(pack({ v: 3 })), 'newer');
+});
+
+test('groups in an older currency still open on phones without the update', async () => {
+  const versionOf = async (currency) => {
+    const text = await toLinkText({ ...trip(), currency });
+    assert.equal((await fromLinkText(text)).currency, currency);
+    return JSON.parse(inflateRawSync(Buffer.from(text, 'base64url'))).v;
+  };
+  for (const currency of ['INR', 'KWD', 'ZAR']) assert.equal(await versionOf(currency), 1, currency);
+  // They answer "made with a newer version" to 2, instead of "damaged".
+  for (const currency of ['PLN', 'CLP']) assert.equal(await versionOf(currency), 2, currency);
+  await refuses(fromLinkText(pack({ v: 2, id: newGroupId(), c: 'XXX', ev: [] })), 'damaged');
 });
 
 test('stops unpacking a link that would fill the memory', async () => {

@@ -1,14 +1,37 @@
 // Money is always a whole number of the smallest unit (paise, cents), never a
 // fraction, so nothing is lost to rounding.
 
-export const CURRENCIES = [
+// Phones with version 0.3 or older know only these.
+export const FIRST_CURRENCIES = [
   'INR', 'USD', 'EUR', 'GBP', 'AED', 'AUD', 'BDT', 'BRL', 'CAD', 'CHF', 'CNY',
   'IDR', 'JPY', 'KES', 'KRW', 'KWD', 'LKR', 'MXN', 'MYR', 'NGN', 'NPR', 'NZD',
   'PHP', 'PKR', 'SAR', 'SEK', 'SGD', 'THB', 'TRY', 'VND', 'ZAR'
 ];
 
-// Fixed here rather than read from Intl, so that every phone agrees.
-const DECIMALS = { JPY: 0, KRW: 0, VND: 0, KWD: 3 };
+export const CURRENCIES = [...FIRST_CURRENCIES, ...`
+  AFN ALL AMD AOA ARS AWG AZN BAM BBD BGN BHD BIF BMD BND BOB BSD BTN BWP BYN
+  BZD CDF CLP COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB FJD FKP GEL GHS
+  GIP GMD GNF GTQ GYD HKD HNL HTG HUF ILS IQD IRR ISK JMD JOD KGS KHR KMF KPW
+  KYD KZT LAK LBP LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MZN
+  NAD NIO NOK OMR PAB PEN PGK PLN PYG QAR RON RSD RUB RWF SBD SCR SDG SHP SLE
+  SOS SRD SSP STN SVC SYP SZL TJS TMT TND TOP TTD TWD TZS UAH UGX UYU UZS VES
+  VUV WST XAF XCD XCG XOF XPF YER ZMW
+`.trim().split(/\s+/)];
+
+// Fixed here rather than read from Intl, so that every phone agrees. Never
+// change one that was released: it would change the amounts of old groups.
+const DECIMALS = {
+  BIF: 0, CLP: 0, DJF: 0, GNF: 0, ISK: 0, JPY: 0, KMF: 0, KRW: 0, PYG: 0,
+  RWF: 0, UGX: 0, VND: 0, VUV: 0, XAF: 0, XOF: 0, XPF: 0,
+  BHD: 3, JOD: 3, KWD: 3, LYD: 3, OMR: 3, TND: 3
+};
+
+/** Code and name of every currency, the most used first, then by name. */
+export function currencyNames() {
+  const names = new Intl.DisplayNames('en', { type: 'currency' });
+  const all = CURRENCIES.map((code) => ({ code, name: names.of(code) }));
+  return [...all.slice(0, 4), ...all.slice(4).sort((a, b) => a.name.localeCompare(b.name, 'en'))];
+}
 
 export const decimalsOf = (currency) => DECIMALS[currency] ?? 2;
 

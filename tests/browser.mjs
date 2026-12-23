@@ -411,8 +411,8 @@ await step('a Splitwise export becomes a group with the same balances', async ()
   await has(kiran, 'You get back ₹350');
 
   await kiran.goto(`${base}#/open`);
-  await kiran.getByLabel('Or choose a file').setInputFiles(sheet('two.csv', '2026-12-01,Tea,Food,90.00,INR,60.00,-30.00,-30.00', '2026-12-01,Sushi,Food,900,JPY,600,-300,-300', '2026-12-01,Soup,Food,90,HUF,60,-30,-30', '2026-12-05,Total balance, , ,INR,70.00,-40.00,-30.00'));
-  await has(kiran, 'Entries in HUF are left out');
+  await kiran.getByLabel('Or choose a file').setInputFiles(sheet('two.csv', '2026-12-01,Tea,Food,90.00,INR,60.00,-30.00,-30.00', '2026-12-01,Sushi,Food,900,JPY,600,-300,-300', '2026-12-01,Soup,Food,90,HRK,60,-30,-30', '2026-12-05,Total balance, , ,INR,70.00,-40.00,-30.00'));
+  await has(kiran, 'Entries in HRK are left out');
   await has(kiran, 'These totals are different: Asha K.');
   await fits(kiran, 'splitwise-two');
   await kiran.getByLabel('Ravi').check();
@@ -463,6 +463,32 @@ await step('a new release is offered and then used', async () => {
   await asha.getByRole('button', { name: 'Update' }).click();
   await asha.waitForFunction(async () => (await caches.keys()).join() === 'barabar-9.9.9');
   await has(asha, 'Goa trip');
+});
+
+await step('a group in another currency, which is offered again for the next group', async () => {
+  const ola = await phone('Ola');
+  await click(ola, 'New group');
+  const currency = ola.getByLabel('Currency');
+  assert.equal(await currency.inputValue(), 'INR');
+  await currency.selectOption({ label: 'Polish Zloty (PLN)' });
+  await ola.getByLabel('Group name').fill('Kraków');
+  await ola.getByLabel('Your name').fill('Ola');
+  await ola.getByLabel('Friend').nth(0).fill('Jan');
+  await fits(ola, 'new-group-currency');
+  await click(ola, 'Create group');
+  await add(ola, '45,50', 'Pierogi');
+  await has(ola, /You get back zł\s?22\.75/);
+  await click(ola, 'Settle up');
+  await has(ola, /gets? back zł\s?22\.75/);
+  const jan = await phone('Jan');
+  await open(jan, await linkOf(ola));
+  await jan.getByLabel('Jan').check();
+  await click(jan, 'Add group to this phone');
+  await has(jan, /You owe zł\s?22\.75/);
+  await jan.goto(`${base}#/new`);
+  assert.equal(await jan.getByLabel('Currency').inputValue(), 'PLN');
+  await ola.context().close();
+  await jan.context().close();
 });
 
 await step('nothing overflows on a small phone with large text', async () => {

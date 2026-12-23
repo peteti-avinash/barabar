@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatMoney, parseAmount, toPlain } from '../js/money.js';
+import { CURRENCIES, currencyNames, formatMoney, parseAmount, toPlain } from '../js/money.js';
 
 test('reads amounts the way people type them', () => {
   const cases = [
@@ -35,4 +35,23 @@ test('writes amounts back exactly', () => {
 test('shows Indian grouping, and paise only when there are some', () => {
   assert.equal(formatMoney(12500000, 'INR', 'en-IN'), '₹1,25,000');
   assert.equal(formatMoney(12550, 'INR', 'en-IN'), '₹125.50');
+});
+
+test('every currency can be typed, shown and named', () => {
+  assert.equal(new Set(CURRENCIES).size, CURRENCIES.length);
+  const names = currencyNames();
+  assert.deepEqual(names.slice(0, 4).map((c) => c.code), ['INR', 'USD', 'EUR', 'GBP']);
+  assert.deepEqual(names.map((c) => c.code).sort(), [...CURRENCIES].sort());
+  assert.equal(names.find((c) => c.code === 'PLN').name, 'Polish Zloty');
+  for (const c of CURRENCIES) {
+    for (const n of [1, 12345, 9999999999999]) assert.equal(parseAmount(toPlain(n, c), c), n, c);
+    assert.match(formatMoney(123456, c, 'en'), /\d/, c);
+  }
+});
+
+test('the smallest unit of a currency', () => {
+  assert.equal(parseAmount('12.5', 'PLN'), 1250);
+  assert.equal(parseAmount('1.250', 'TND'), 1250);
+  assert.equal(parseAmount('12,500', 'CLP'), 12500);
+  assert.equal(parseAmount('12.5', 'CLP'), null);
 });

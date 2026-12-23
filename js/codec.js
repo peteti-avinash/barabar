@@ -3,9 +3,12 @@
 // checked before it is used.
 
 import { cleanEvent, ID, isId, latestEvents, newId } from './core.js';
-import { CURRENCIES } from './money.js';
+import { CURRENCIES, FIRST_CURRENCIES } from './money.js';
 
-const VERSION = 1;
+const VERSION = 2;
+// Version 2 only added currencies. Groups that don't need it are still written
+// as 1, so that phones without the update can open them.
+const versionFor = (currency) => (FIRST_CURRENCIES.includes(currency) ? 1 : 2);
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_EVENTS = 20000;
 
@@ -15,13 +18,13 @@ const toRow = (e) => [e.i, e.t, e.w, e.b, e.k, e.e, e.v];
 const fromRow = ([i, t, w, b, k, e, v]) => ({ i, t, w, b, k, e, v });
 
 function toPayload(group, events) {
-  return { v: VERSION, id: group.id, c: group.currency, ev: events.map(toRow) };
+  return { v: versionFor(group.currency), id: group.id, c: group.currency, ev: events.map(toRow) };
 }
 
 function fromPayload(p) {
   if (typeof p !== 'object' || p === null) throw new ReadError('damaged');
   if (Number.isInteger(p.v) && p.v > VERSION) throw new ReadError('newer');
-  if (p.v !== VERSION || !isId(p.id, ID.group) || !CURRENCIES.includes(p.c)) {
+  if (![1, 2].includes(p.v) || !isId(p.id, ID.group) || !CURRENCIES.includes(p.c)) {
     throw new ReadError('damaged');
   }
   if (!Array.isArray(p.ev) || p.ev.length > MAX_EVENTS) throw new ReadError('damaged');
