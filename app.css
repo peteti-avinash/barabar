@@ -51,6 +51,8 @@ form { display: grid; gap: 18px; }
 .hint { padding: 12px 14px; border-left: 3px solid var(--thread); background: var(--sheet); }
 .foot { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .foot a { padding: 10px 0; }
+.steps.plain { list-style: decimal; }
+.stack { display: grid; justify-items: end; }
 .plain { list-style: disc; padding-left: 1.2rem; display: grid; gap: 6px; }
 
 /* Ledger rows: a ruled line keeps the amounts in their own column */
@@ -95,7 +97,7 @@ input::placeholder { color: var(--soft); opacity: .75; }
 .note:empty, .problem:empty { display: none; }
 .wrong input, .wrong select, .wrong textarea { border-color: var(--owes); }
 .wrong .note, .problem { color: var(--owes); font-weight: 600; }
-.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 14px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 14px; align-items: start; }
 .names { display: grid; gap: 8px; }
 .inline { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; }
 .inline .button { margin-top: calc(1.5rem + 6px); }

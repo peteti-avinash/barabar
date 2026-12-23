@@ -7,6 +7,7 @@ import {
 import { field, h, toast, uid } from './dom.js';
 import { explain, moneyIn } from './explain.js';
 import { CURRENCIES, parseAmount, toPlain } from './money.js';
+import { OUTSIDER, readSplitwise, toEvents } from './splitwise.js';
 import { allGroups, changeGroup, getGroup, keepData, lastBackup, noteBackup } from './store.js';
 
 const LINK_LIMIT = 12000;
@@ -34,7 +35,9 @@ function page({ title, back, cover, tools, form = false }, ...body) {
   const top = h('header', { class: 'cover' },
     h('div', { class: 'cover-in' },
       h('div', { class: 'bar' },
-        back !== undefined && h('a', { href: `#/${back}`, class: 'back', 'aria-label': 'Back' }, '‹'),
+        back !== undefined && h('a', { href: `#/${back}`, class: 'back', 'aria-label': 'Back',
+          // A file opens its next screen at the same address, so going back changes nothing by itself.
+          onclick: () => location.hash === `#/${back}` && refresh() }, '‹'),
         h('h1', {}, title), tools),
       cover));
   return { title, form, el: h('div', {}, top, h('main', { class: 'page' }, ...body)) };
@@ -68,7 +71,9 @@ function reasonText(error) {
   return {
     newer: 'This was made with a newer version of Barabar. Close the app, open it again while online, and retry.',
     oldbrowser: 'This browser is too old to open links. Update it, or ask for the group as a file.',
-    notours: 'This is not a Barabar file.'
+    notours: 'This is not a Barabar file or a Splitwise export.',
+    toobig: 'This spreadsheet is too big for Barabar.',
+    line: `Line ${error.line} of this spreadsheet can't be read, so nothing was added. Export it again and don't change it before you open it here.`
   }[error.message] ?? 'This link or file is damaged or was cut short. Ask for it to be sent again, as a file if the group is big.';
 }
 
@@ -129,7 +134,8 @@ export async function home() {
       ? h('ul', { class: 'ledger' }, list)
       : h('div', { class: 'empty' },
           h('h2', {}, 'Start with a trip, a flat or a dinner'),
-          h('p', {}, 'Write down who paid. Barabar works out who owes whom. It works without internet, needs no account and has no daily limit.')),
+          h('p', {}, 'Write down who paid. Barabar works out who owes whom. It works without internet, needs no account and has no daily limit.'),
+          h('p', {}, link('splitwise', 'Bring a group from Splitwise'))),
     backupDue && h('p', { class: 'hint' }, 'Your groups are only on this phone. ', link('backup', 'Save a backup')),
     h('div', { class: 'actions' },
       link('new', 'New group', 'button main'),
@@ -197,7 +203,8 @@ export function newGroup() {
     h('form', { onsubmit: save, novalidate: true }, name.el, currency.el,
       h('fieldset', {}, h('legend', {}, 'People'), people,
         button('Add another person', () => addPerson('Friend', true), 'quiet')),
-      problem, h('button', { class: 'button main' }, 'Create group')));
+      problem, h('button', { class: 'button main' }, 'Create group')),
+    h('p', { class: 'foot' }, link('splitwise', 'Bring a group from Splitwise')));
 }
 
 // ---- One group ----
@@ -250,6 +257,7 @@ export async function expenses(r) {
 
 // ---- Add or edit an expense ----
 
+const SEVERAL = 'several';
 const MODES = [['eq', 'Equally'], ['sh', 'By shares'], ['ex', 'Exact']];
 
 export function expenseForm(r, itemId) {
@@ -266,7 +274,12 @@ export function expenseForm(r, itemId) {
     value: old ? toPlain(old.amount, r.currency) : '', 'data-focus': !old, oninput: () => update() }));
   const title = field('What was it for?', h('input', { maxlength: 120, autocomplete: 'off', placeholder: 'Dinner', value: old?.title ?? '' }));
   const payer = field('Who paid?', h('select', {}, people.map((m) => h('option', { value: m.id }, name(m)))));
-  payer.input.value = old ? Object.keys(old.paid)[0] : r.me && people.some((m) => m.id === r.me) ? r.me : people[0].id;
+  const payers = people.map((m) => m.id).filter((p) => old?.paid[p]);
+  if (payers.length > 1) {
+    payer.input.prepend(h('option', { value: SEVERAL }, plural(payers.length, 'person', 'people')));
+    payer.say(payers.map((p) => `${nameOf(group, p)} ${money(old.paid[p], r.currency)}`).join(', '));
+  }
+  payer.input.value = payers.length > 1 ? SEVERAL : old ? payers[0] : r.me && people.some((m) => m.id === r.me) ? r.me : people[0].id;
   const date = field('Date', h('input', { type: 'date', value: old?.date ?? today() }));
 
   let mode = old?.split.m ?? 'eq';
@@ -353,7 +366,13 @@ export function expenseForm(r, itemId) {
       splitNote.textContent = reason;
       return (rows.querySelector('input.small') ?? rows.querySelector('input')).focus();
     }
-    await record(r.id, { kind: 'x', id, value: { n: what, a: total, d: date.input.value, p: { [payer.input.value]: total }, s: { m: mode, v } } });
+    const several = payer.input.value === SEVERAL;
+    if (several && total !== old.amount) {
+      payer.say('To change the amount, choose one person who paid.', true);
+      return payer.input.focus();
+    }
+    const paid = several ? old.paid : { [payer.input.value]: total };
+    await record(r.id, { kind: 'x', id, value: { n: what, a: total, d: date.input.value, p: paid, s: { m: mode, v } } });
     go(`g/${r.id}`, true);
   };
 
@@ -654,18 +673,95 @@ function incomingChanges(known, sent) {
           h('div', { class: 'actions' }, link(`g/${sent.id}`, 'Open the group', 'button main'), missing > 0 && link(`g/${sent.id}/share`, 'Send them the group', 'button'))]);
 }
 
-export function openShared() {
-  const text = field('Paste the message or link', h('textarea', { rows: 4, 'data-focus': true }));
-  const file = field('Or choose a file', h('input', { type: 'file', accept: '.txt,text/plain', onchange: async () => {
+// ---- Coming from Splitwise ----
+
+const SHEETS = '.csv,text/csv,text/comma-separated-values,application/vnd.ms-excel';
+const openSheet = (content, name) => document.getElementById('app').replaceChildren(sheetReview(readSplitwise(content), name).el);
+
+export function fromSplitwise() {
+  const file = field('Splitwise export', h('input', { type: 'file', accept: SHEETS, onchange: async () => {
     const chosen = file.input.files[0];
     if (!chosen) return;
     try {
-      await openFile(await chosen.text());
+      openSheet(await chosen.text(), chosen.name);
     } catch (error) {
       file.say(reasonText(error), true);
     }
     file.input.value = '';
-  } }), 'A group or a backup saved by Barabar.');
+  } }), 'A file that ends in .csv. It is read on this phone and not sent anywhere.');
+  return page({ title: 'From Splitwise', back: '', form: true },
+    h('ol', { class: 'plain steps' },
+      h('li', {}, 'In Splitwise, open the group and its settings, and choose “Export as spreadsheet”.'),
+      h('li', {}, 'Save the file on this phone, then choose it here.')),
+    file.el,
+    h('p', { class: 'note' }, 'Only one of you needs to do this. Afterwards, share the group from Barabar and the others have it too.'));
+}
+
+function sheetReview({ parts, unknown }, fileName = '') {
+  const left = unknown.length > 0 && h('p', { class: 'hint' }, `Entries in ${unknown.join(', ')} are left out. Barabar doesn't have ${unknown.length > 1 ? 'these currencies' : 'this currency'} yet.`);
+  if (!parts.length) return page({ title: 'From Splitwise', back: 'splitwise' }, left || h('p', {}, 'There are no expenses in this file.'));
+
+  const guess = fileName.replace(/\.[a-z]+$/i, '').replace(/[-_ ]*(\d{4}-\d\d-\d\d|export|\(\d+\))/gi, '').replace(/[-_]+/g, ' ').trim().slice(0, 50);
+  const name = field('Group name', h('input', { maxlength: 50, autocomplete: 'off', value: guess && guess[0].toUpperCase() + guess.slice(1) }));
+  const problem = h('p', { class: 'problem', role: 'alert' });
+  const radios = uid();
+  const people = [...new Set(parts.flatMap((p) => p.people))];
+  const standing = (person) => parts.map((p) => [p.balances[p.people.indexOf(person)] ?? 0, p.currency]).filter(([n]) => n)
+    .map(([n, currency]) => h('span', { class: n > 0 ? 'gets' : 'owes' }, `${n > 0 ? 'gets back' : 'owes'} ${money(Math.abs(n), currency)}`));
+  const rows = people.filter((p) => p !== OUTSIDER).map((person, n) => {
+    const id = uid();
+    const amounts = standing(person);
+    return h('li', {}, h('input', { type: 'radio', name: radios, id, value: String(n) }), h('label', { for: id }, person),
+      h('span', { class: 'result stack' }, amounts.length ? amounts : h('span', { class: 'even' }, 'even')));
+  });
+  const skipped = parts.reduce((n, p) => n + p.skipped, 0);
+  const differs = parts.flatMap((p) => p.differs.map((d) => `${d.name} (${money(d.ours, p.currency)} here, ${money(d.theirs, p.currency)} in Splitwise)`));
+
+  const submit = h('button', { class: 'button main' }, parts.length > 1 ? `Create ${parts.length} groups` : 'Create group');
+  const save = async (event) => {
+    event.preventDefault();
+    const title = name.input.value.trim();
+    name.say(title ? undefined : 'Give the group a name.', !title);
+    if (!title) return name.input.focus();
+    const chosen = event.target.querySelector('input:checked');
+    if (!chosen) return void (problem.textContent = 'Choose your name first.');
+    submit.disabled = true;
+    const groups = parts.map((part) => {
+      const { events, ids } = toEvents(part, parts.length > 1 ? `${title} (${part.currency})` : title, Number(chosen.value));
+      return { id: newGroupId(), currency: part.currency, events, me: ids[Number(chosen.value)], unsent: events.length, opened: Date.now() };
+    });
+    for (const g of groups) await changeGroup(g.id, () => g);
+    keepData();
+    go(groups.length > 1 ? '' : `g/${groups[0].id}`, true);
+    toast(`${plural(parts.reduce((n, p) => n + p.entries.length, 0), 'entry', 'entries')} added.`);
+  };
+
+  return page({ title: 'From Splitwise', back: 'splitwise', form: true,
+    cover: h('p', { class: 'standing' }, parts.map((p) => `${plural(p.entries.length, 'entry', 'entries')} in ${p.currency}`).join(', ')) },
+    h('form', { onsubmit: save, novalidate: true }, name.el,
+      h('fieldset', {}, h('legend', {}, 'Which one are you?'), h('ul', { class: 'split' }, rows)),
+      differs.length
+        ? h('p', { class: 'hint' }, `Some entries may be missing from the file. These totals are different: ${differs.join(', ')}.`)
+        : h('p', { class: 'note' }, 'Compare these balances with Splitwise before you go on.'),
+      people.includes(OUTSIDER) && h('p', { class: 'hint' }, 'Some costs belong to somebody who has no column in the file: ', standing(OUTSIDER), `. They are added as “${OUTSIDER}”. You can change that name under People.`),
+      skipped > 0 && h('p', { class: 'note' }, `${plural(skipped, 'entry', 'entries')} that changed nobody's balance ${skipped === 1 ? 'is' : 'are'} left out.`),
+      left,
+      parts.length > 1 && h('p', { class: 'note' }, 'Each currency becomes its own group.'),
+      problem, submit));
+}
+
+export function openShared() {
+  const text = field('Paste the message or link', h('textarea', { rows: 4, 'data-focus': true }));
+  const file = field('Or choose a file', h('input', { type: 'file', accept: `.txt,text/plain,${SHEETS}`, onchange: async () => {
+    const chosen = file.input.files[0];
+    if (!chosen) return;
+    try {
+      await openFile(await chosen.text(), chosen.name);
+    } catch (error) {
+      file.say(reasonText(error), true);
+    }
+    file.input.value = '';
+  } }), 'A group or a backup saved by Barabar, or a Splitwise export.');
   const open = (event) => {
     event.preventDefault();
     const found = findLinkText(text.input.value);
@@ -675,7 +771,8 @@ export function openShared() {
   const el = page({ title: 'Open a link or file', back: '', form: true },
     h('form', { onsubmit: open, novalidate: true }, text.el, h('button', { class: 'button main' }, 'Open')), file.el);
 
-  async function openFile(content) {
+  async function openFile(content, name) {
+    if (!content.trimStart().startsWith('{')) return openSheet(content, name);
     const groups = fromFileText(content);
     if (groups.length === 1) {
       const screen = await incoming(groups[0]);

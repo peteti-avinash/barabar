@@ -18,6 +18,7 @@ Split group expenses offline. No account, no server, no ads, no daily limit.
 - Shows who owes whom, and a short list of payments that settles everything.
 - For groups in rupees, a button that opens your UPI app with the amount filled in. This is new and not yet tried with every UPI app. Some may refuse it, and then the UPI ID is there to type in.
 - Keeps every change your phone has seen, so a deleted or wrongly edited expense can be brought back.
+- Brings a group over from Splitwise with the same balances (see below).
 - Works with no internet. Made for phones first. Tested so far in Chrome only: reports from iPhones and other browsers are welcome.
 
 ## How sharing works
@@ -35,10 +36,19 @@ The expenses are inside the link, after the `#`. Browsers don't send that part t
 
 If you want phones to sync automatically, try [Spliit](https://github.com/spliit-app/spliit) or [SplitPro](https://github.com/oss-apps/split-pro). Both are open source and use a server.
 
+## Coming from Splitwise
+
+1. In Splitwise, open the group and its settings, and choose "Export as spreadsheet".
+2. In Barabar, choose "Bring a group from Splitwise" and pick that file. It is read on your phone and not sent anywhere.
+3. Compare the balances, choose your name and create the group. Then share it, so that only one of you has to do this.
+
+The file says how much each entry changed everybody's balance, not who paid what. Barabar works out the payer from that. Balances match, but when several people paid for one entry, the amounts they paid may differ from what was typed in Splitwise. Categories, notes and receipts are not brought over.
+
+The import was written from sample files. If yours doesn't open or a balance is different, please open an issue (without your real names).
+
 ## Not done yet
 
-- Importing from Splitwise
-- Several people paying for one expense
+- Entering an expense that several people paid
 - Expenses in another currency than the group's
 - Languages other than English
 
@@ -60,6 +70,8 @@ npm run test:browser   # two phones in a real Chrome
 | `js/core.js` | Changes, merging, splitting, balances, settling up |
 | `js/money.js` | Reading and writing amounts |
 | `js/codec.js` | Links and files, and checking what comes in |
+| `js/splitwise.js` | Reading a Splitwise export |
+| `js/explain.js` | Putting changes into words |
 | `js/store.js` | Saving on the phone |
 | `js/screens.js`, `js/app.js` | What you see |
 | `sw.js` | Offline copy. Raise `VERSION` here and in `package.json` for every release |

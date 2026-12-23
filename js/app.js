@@ -1,5 +1,5 @@
 // Decides which screen to show. Addresses after the "#":
-//   #/            all groups          #/new, #/open, #/backup, #/about
+//   #/            all groups          #/new, #/open, #/splitwise, #/backup, #/about
 //   #/g/ID        one group           #/g/ID/settle, /add, /x/ID, /pay, /people, /share, /history
 //   #g=...        a group sent by somebody else
 
@@ -23,7 +23,7 @@ async function build() {
       people: screens.people, share: screens.share, history: screens.history }[part] ?? screens.expenses;
     return make(record, item);
   }
-  return ({ new: screens.newGroup, open: screens.openShared, backup: screens.backup, about: screens.about }[page] ?? screens.home)();
+  return ({ new: screens.newGroup, open: screens.openShared, splitwise: screens.fromSplitwise, backup: screens.backup, about: screens.about }[page] ?? screens.home)();
 }
 
 async function show({ keepPlace = false } = {}) {

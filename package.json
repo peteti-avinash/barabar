@@ -1,6 +1,6 @@
 {
   "name": "barabar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Split group expenses offline. No account, no server, no daily limit.",
   "license": "MIT",
   "type": "module",

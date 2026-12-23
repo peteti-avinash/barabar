@@ -285,8 +285,71 @@ await step('a backup file restores everything on an empty phone', async () => {
   writeFileSync(other, '{"hello":1}');
   await fresh.goto(`${base}#/open`);
   await fresh.getByLabel('Or choose a file').setInputFiles(other);
-  await has(fresh, 'This is not a Barabar file.');
+  await has(fresh, 'This is not a Barabar file or a Splitwise export.');
   await fresh.context().close();
+});
+
+await step('a Splitwise export becomes a group with the same balances', async () => {
+  const sheet = (name, ...rows) => {
+    const path = new URL(name, shots).pathname;
+    writeFileSync(path, ['Date,Description,Category,Cost,Currency,Asha K.,Ravi,Meena', '', ...rows, ''].join('\n'));
+    return path;
+  };
+  const good = sheet('goa-trip_2026-12-23_export.csv',
+    '2026-12-01,"Hotel, two nights",Hotel,900.00,INR,600.00,-300.00,-300.00',
+    '2026-12-02,Boat,Fun,100.00,INR,30.00,20.00,-50.00',
+    '2026-12-02,Own coffee,Food,60.00,INR,0.00,0.00,0.00',
+    '2026-12-03,Ravi paid Asha K.,Payment,280.00,INR,-280.00,280.00,0.00',
+    '', '2026-12-05,Total balance, , ,INR,350.00,0.00,-350.00');
+  const kiran = await phone('Splitwise user');
+  await click(kiran, 'Bring a group from Splitwise');
+  const input = kiran.getByLabel('Splitwise export');
+  await input.waitFor();
+  await fits(kiran, 'splitwise-start');
+  await input.setInputFiles(sheet('broken.csv', '2026-12-01,Tea,Food,lots,INR,1.00,-1.00,0.00'));
+  await has(kiran, 'Line 3 of this spreadsheet can\'t be read');
+  await input.setInputFiles(good);
+  assert.equal(await kiran.getByLabel('Group name').inputValue(), 'Goa trip');
+  await has(kiran, 'gets back ₹350');
+  await kiran.getByRole('link', { name: 'Back' }).click();
+  await input.waitFor();
+  await input.setInputFiles(good);
+  await has(kiran, 'gets back ₹350');
+  await has(kiran, '1 entry that changed nobody\'s balance is left out.');
+  await fits(kiran, 'splitwise-review');
+  await click(kiran, 'Create group');
+  await has(kiran, 'Choose your name first.');
+  await kiran.getByLabel('Asha K.').check();
+  await click(kiran, 'Create group');
+  await has(kiran, 'You get back ₹350');
+  await has(kiran, 'Ravi paid you');
+  await fits(kiran, 'splitwise-done');
+
+  // Two people paid for the boat. Changing its title must not change that.
+  await kiran.getByText('Boat').click();
+  await has(kiran, 'Asha K. ₹55, Ravi ₹45');
+  await fits(kiran, 'several-payers');
+  await kiran.getByLabel('Amount').fill('200');
+  await kiran.getByLabel('Meena').fill('150');
+  await click(kiran, 'Save changes');
+  await has(kiran, 'To change the amount, choose one person who paid.');
+  await kiran.getByLabel('Amount').fill('100');
+  await kiran.getByLabel('Meena').fill('50');
+  await kiran.getByLabel('What was it for?').fill('Boat ride');
+  await click(kiran, 'Save changes');
+  await has(kiran, 'Boat ride');
+  await has(kiran, 'You get back ₹350');
+
+  await kiran.goto(`${base}#/open`);
+  await kiran.getByLabel('Or choose a file').setInputFiles(sheet('two.csv', '2026-12-01,Tea,Food,90.00,INR,60.00,-30.00,-30.00', '2026-12-01,Sushi,Food,900,JPY,600,-300,-300', '2026-12-01,Soup,Food,90,HUF,60,-30,-30', '2026-12-05,Total balance, , ,INR,70.00,-40.00,-30.00'));
+  await has(kiran, 'Entries in HUF are left out');
+  await has(kiran, 'These totals are different: Asha K.');
+  await fits(kiran, 'splitwise-two');
+  await kiran.getByLabel('Ravi').check();
+  await click(kiran, 'Create 2 groups');
+  await has(kiran, 'Two (JPY)');
+  await has(kiran, 'You owe ₹30');
+  await kiran.context().close();
 });
 
 await step('names from a link are shown as plain text', async () => {
