@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CURRENCIES, currencyNames, formatMoney, parseAmount, toPlain } from '../js/money.js';
+import { convert, CURRENCIES, currencyNames, formatMoney, isRate, parseAmount, parseRate, toPlain, withCode } from '../js/money.js';
 
 test('reads amounts the way people type them', () => {
   const cases = [
@@ -54,4 +54,25 @@ test('the smallest unit of a currency', () => {
   assert.equal(parseAmount('1.250', 'TND'), 1250);
   assert.equal(parseAmount('12,500', 'CLP'), 12500);
   assert.equal(parseAmount('12.5', 'CLP'), null);
+});
+
+test('reads exchange rates the way people type them', () => {
+  const cases = [
+    ['98.2', '98.2'], ['98,2', '98.2'], ['098.20', '98.2'], ['100', '100'], ['.0115', '0.0115'], ['0,034', '0.034'],
+    ['1.085', '1.085'], ['26,000', '26000'], ['26.000', '26'], ['1,25,000', '125000'], ['26,150.5', '26150.5'], ['26.150,5', '26150.5'], ['0.0000385', '0.0000385'], ['12.', '12']
+  ];
+  for (const [text, rate] of cases) assert.equal(parseRate(text), rate, text);
+  for (const text of ['', '0', '0.0', '-5', 'abc', '1.2.3', '1,2,3', '1,250.5.5', '1e5', '1234567890', '0.0000000001']) assert.equal(parseRate(text), null, text);
+  for (const rate of ['0', '01', '1.50', '1.', '.5', '1,5', 1.5, '1e3', '-1']) assert.equal(isRate(rate), false, String(rate));
+});
+
+test('converts with the decimals of both currencies and rounds once', () => {
+  assert.equal(convert(4000, 'EUR', 'INR', '98.2'), 392800);
+  assert.equal(convert(1000, 'JPY', 'INR', '0.585'), 58500);
+  assert.equal(convert(52000000, 'VND', 'EUR', '26000', true), 200000);
+  assert.equal(convert(1250, 'KWD', 'INR', '290'), 36250);
+  assert.equal(convert(100, 'USD', 'EUR', '0.915'), 92);
+  assert.equal(convert(1, 'VND', 'INR', '0.0034'), null);
+  assert.equal(convert(1e13, 'KWD', 'VND', '85000'), null);
+  assert.equal(withCode(4000, 'EUR').replace(/\s/g, ' ').replace('40 EUR', 'EUR 40'), 'EUR 40');
 });

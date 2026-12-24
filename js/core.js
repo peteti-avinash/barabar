@@ -9,7 +9,7 @@
 //     v: the whole new value, or null when deleted
 //   }
 
-import { MAX_AMOUNT } from './money.js';
+import { convert, CURRENCIES, isRate, MAX_AMOUNT } from './money.js';
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz234567';
 export const ID = { group: 16, event: 10, item: 8 };
@@ -66,7 +66,7 @@ export function readGroup(events) {
     if (k === 'x' && v) {
       group.expenses.push({
         id: e, title: v.n, amount: v.a, date: v.d, paid: v.p, split: v.s,
-        repayment: !!v.r, changed: w
+        repayment: !!v.r, changed: w, ...(v.o && { original: v.o })
       });
     }
   }
@@ -110,6 +110,29 @@ export function splitAmount(amount, split, seed = '') {
     left -= 1;
   }
   return new Map(parts.map((p) => [p.id, p.part]));
+}
+
+const sorted = (entries) => Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/**
+ * An expense paid in another currency. Balances only know the group's own
+ * currency, so what was typed is converted once and kept next to it in `o`:
+ * currency, amount and rate, and the parts when people typed those too. The
+ * parts are rounded together, so they still add up to the amount.
+ */
+export function fromOriginal({ c, a, r, i }, { id, currency, paid, split }) {
+  const amount = convert(a, c, currency, r, !!i);
+  if (!amount) return null;
+  const inProportion = (parts) =>
+    sorted([...splitAmount(amount, { m: 'sh', v: parts }, id)].filter(([, n]) => n > 0));
+  const several = Object.keys(paid).length > 1;
+  const exact = split.m === 'ex';
+  return {
+    a: amount,
+    p: inProportion(paid),
+    s: exact ? { m: 'ex', v: inProportion(split.v) } : split,
+    o: { c, a, r, ...(i && { i: 1 }), ...(several && { p: paid }), ...(exact && { v: split.v }) }
+  };
 }
 
 /** Above zero: gets money back. Below zero: owes. Adds up to exactly zero. */
@@ -187,11 +210,24 @@ function cleanAmounts(value, max) {
   const entries = Object.entries(value);
   if (!entries.length || entries.length > 200) return null;
   if (!entries.every(([id, n]) => isId(id, ID.item) && isWhole(n, max))) return null;
-  return Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1)));
+  return sorted(entries);
 }
 const sum = (record) => Object.values(record).reduce((a, b) => a + b, 0);
 
-function cleanExpense(v) {
+/** What was typed in another currency, if it really comes to what the expense says. */
+function cleanOriginal(o, { a, p, s }, { id, currency }) {
+  if (!isRecord(o) || !CURRENCIES.includes(o.c) || o.c === currency) return null;
+  if (!isWhole(o.a, MAX_AMOUNT) || !isRate(o.r)) return null;
+  const adds = (parts) => parts && sum(parts) === o.a;
+  const paid = o.p === undefined ? { [Object.keys(p)[0]]: o.a } : cleanAmounts(o.p, MAX_AMOUNT);
+  const split = s.m === 'ex' ? { m: 'ex', v: cleanAmounts(o.v, MAX_AMOUNT) } : s;
+  if (!adds(paid) || (s.m === 'ex' && !adds(split.v))) return null;
+  const again = fromOriginal(o, { id, currency, paid, split });
+  const same = again && JSON.stringify([again.a, again.p, again.s]) === JSON.stringify([a, p, s]);
+  return same ? again.o : null;
+}
+
+function cleanExpense(v, about) {
   if (!isRecord(v) || !isText(v.n, 120) || !isWhole(v.a, MAX_AMOUNT) || !isDate(v.d)) return null;
   if (!isRecord(v.s) || !['eq', 'sh', 'ex'].includes(v.s.m)) return null;
   const paid = cleanAmounts(v.p, MAX_AMOUNT);
@@ -200,6 +236,10 @@ function cleanExpense(v) {
   if (v.s.m === 'ex' && sum(values) !== v.a) return null;
   const clean = { n: v.n, a: v.a, d: v.d, p: paid, s: { m: v.s.m, v: values } };
   if (v.r) clean.r = 1;
+  if (v.o !== undefined) {
+    clean.o = v.r || !about.currency ? null : cleanOriginal(v.o, clean, about);
+    if (!clean.o) return null;
+  }
   return clean;
 }
 
@@ -211,8 +251,11 @@ function cleanMember(v) {
   return clean;
 }
 
-/** A copy holding only what an event may hold, or null if it isn't valid. */
-export function cleanEvent(e) {
+/**
+ * A copy holding only what an event may hold, or null if it isn't valid.
+ * `currency` is the group's, needed for expenses paid in another one.
+ */
+export function cleanEvent(e, currency) {
   if (!isRecord(e) || !isId(e.i, ID.event)) return null;
   if (!isWhole(e.t, 1e12) || !isWhole(e.w, 1e11)) return null;
   if (e.b !== '' && !isId(e.b, ID.item)) return null;
@@ -222,7 +265,7 @@ export function cleanEvent(e) {
   let v = null;
   if (e.k === 'g') v = isRecord(e.v) && isText(e.v.n, 60) ? { n: e.v.n } : null;
   if (e.k === 'm') v = cleanMember(e.v);
-  if (e.k === 'x' && e.v !== null) v = cleanExpense(e.v);
+  if (e.k === 'x' && e.v !== null) v = cleanExpense(e.v, { id: e.e, currency });
   // Only expenses can be deleted. People can only be hidden, because removing
   // someone who is part of an expense would change everybody's balance.
   if (!v && !(e.k === 'x' && e.v === null)) return null;

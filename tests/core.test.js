@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanEvent, ID, isId, isTooFarAhead, latestEvents, makeEvent, mergeEvents, newId, paymentId,
+  cleanEvent, fromOriginal, ID, isId, isTooFarAhead, latestEvents, makeEvent, mergeEvents, newId, paymentId,
   readBalances, readGroup, settleUp, splitAmount
 } from '../js/core.js';
 
@@ -196,6 +196,57 @@ test('two phones give a suggested payment the same id, and a repeat gets a new o
   ev = [...ev, makeEvent(ev, { kind: 'x', id: newId(ID.item), value: pay('aaaaaaaa', 'bbbbbbbb') })];
   assert.notEqual(paymentId(ev, due), id);
   assert.notEqual(paymentId(start, { ...due, amount: 501 }), id);
+});
+
+const abroad = (original, paid, split, id = 'xxxxxxxx') => fromOriginal(original, { id, currency: 'INR', paid, split });
+
+test('an expense in another currency is converted once and adds up on every phone', () => {
+  const eur = { c: 'EUR', a: 4000, r: '98.2' };
+  const three = { aaaaaaaa: 1, bbbbbbbb: 1, cccccccc: 1 };
+  assert.deepEqual(abroad(eur, { aaaaaaaa: 4000 }, { m: 'eq', v: three }), { a: 392800, p: { aaaaaaaa: 392800 }, s: { m: 'eq', v: three }, o: eur });
+  assert.equal(abroad({ c: 'VND', a: 1, r: '0.0034' }, { aaaaaaaa: 1 }, { m: 'eq', v: three }), null);
+
+  const r = random(11);
+  for (let n = 0; n < 500; n++) {
+    const parts = () => Object.fromEntries(r.shuffle(people).slice(0, 1 + r.int(4)).map((id) => [id, 1 + r.int(5000)]));
+    const v = parts();
+    const a = total(new Map(Object.entries(v)));
+    const [payer, other] = r.shuffle(people);
+    const paid = a > 1 && r.int(2) ? { [payer]: a - 1, [other]: 1 } : { [payer]: a };
+    const o = { c: r.pick(['EUR', 'JPY', 'KWD']), a, r: r.pick(['98.2', '0.58', '3.333333', '1200']), ...(r.int(2) && { i: 1 }) };
+    const id = newId(ID.item);
+    const value = abroad(o, paid, { m: 'ex', v }, id);
+    if (!value) continue;
+    assert.equal(total(new Map(Object.entries(value.p))), value.a);
+    assert.equal(total(new Map(Object.entries(value.s.v))), value.a);
+    // What one phone wrote is accepted by the next one, unchanged.
+    const event = makeEvent([], { kind: 'x', id, value: { n: 'Food', d: '2026-12-01', ...value } });
+    assert.deepEqual(cleanEvent(event, 'INR'), event);
+    assert.equal(total(readBalances(readGroup([event]))), 0);
+  }
+});
+
+test('parts of the largest amounts still add up after converting', () => {
+  const paid = { aaaaaaaa: 3333333333333, bbbbbbbb: 3333333333333, cccccccc: 3333333333333 };
+  const value = abroad({ c: 'EUR', a: 9999999999999, r: '0.987654321' }, paid, { m: 'ex', v: { aaaaaaaa: 9999999999998, dddddddd: 1 } });
+  assert.equal(total(new Map(Object.entries(value.p))), value.a);
+  assert.equal(total(new Map(Object.entries(value.s.v))), value.a);
+});
+
+test('refuses an amount in another currency that does not match the expense', () => {
+  const split = { m: 'ex', v: { aaaaaaaa: 1000, bbbbbbbb: 3000 } };
+  const value = { n: 'Food', d: '2026-12-01', ...abroad({ c: 'EUR', a: 4000, r: '98.2' }, { aaaaaaaa: 3000, bbbbbbbb: 1000 }, split) };
+  const good = makeEvent([], { kind: 'x', id: 'xxxxxxxx', value });
+  assert.deepEqual(cleanEvent(good, 'INR'), good);
+  const { o } = value;
+  const bad = [
+    { ...o, r: '98.3' }, { ...o, r: '98.20' }, { ...o, r: 98.2 }, { ...o, i: 1 }, { ...o, a: 4001 }, { ...o, c: 'INR' }, { ...o, c: 'XXX' },
+    { ...o, p: undefined }, { ...o, v: undefined }, { ...o, p: { aaaaaaaa: 1000, bbbbbbbb: 3000 } }, { ...o, v: { aaaaaaaa: 3000, bbbbbbbb: 1000 } }, null, 'EUR'
+  ];
+  for (const other of bad) assert.equal(cleanEvent({ ...good, v: { ...value, o: other } }, 'INR'), null, JSON.stringify(other));
+  assert.equal(cleanEvent({ ...good, v: { ...value, a: value.a + 1 } }, 'INR'), null);
+  assert.equal(cleanEvent(good, 'EUR'), null);
+  assert.equal(cleanEvent(good), null);
 });
 
 test('refuses changes whose clock has run far ahead', () => {

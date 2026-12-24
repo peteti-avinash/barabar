@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { findLinkText, fromFileText, fromLinkText, newGroupId, ReadError, toFileText, toLinkText } from '../js/codec.js';
-import { ID, makeEvent, newId, readGroup } from '../js/core.js';
+import { fromOriginal, ID, latestEvents, makeEvent, newId, readGroup } from '../js/core.js';
 
 function trip(expenses = 3) {
   const events = [];
@@ -61,7 +61,7 @@ test('refuses the whole link when one entry is not valid', async () => {
 });
 
 test('asks for an update when the link comes from a newer version', async () => {
-  await refuses(fromLinkText(pack({ v: 3 })), 'newer');
+  await refuses(fromLinkText(pack({ v: 4 })), 'newer');
 });
 
 test('groups in an older currency still open on phones without the update', async () => {
@@ -74,6 +74,24 @@ test('groups in an older currency still open on phones without the update', asyn
   // They answer "made with a newer version" to 2, instead of "damaged".
   for (const currency of ['PLN', 'CLP']) assert.equal(await versionOf(currency), 2, currency);
   await refuses(fromLinkText(pack({ v: 2, id: newGroupId(), c: 'XXX', ev: [] })), 'damaged');
+});
+
+test('only a group with an expense in another currency needs the newest version', async () => {
+  const group = trip(1);
+  const versionOf = async (g) => JSON.parse(inflateRawSync(Buffer.from(await toLinkText(g), 'base64url'))).v;
+  const id = latestEvents(group.events).find((e) => e.k === 'x').e;
+  const [payer] = readGroup(group.events).members.keys();
+  const costs = fromOriginal({ c: 'EUR', a: 4000, r: '98.2' }, { id, currency: 'INR', paid: { [payer]: 4000 }, split: { m: 'eq', v: { [payer]: 1 } } });
+  assert.equal(await versionOf(group), 1);
+  group.events.push(makeEvent(group.events, { kind: 'x', id, value: { n: 'Dinner', d: '2026-12-01', ...costs } }));
+  assert.equal(await versionOf(group), 3);
+  const back = await fromLinkText(await toLinkText(group));
+  assert.deepEqual(readGroup(back.events), readGroup(group.events));
+  assert.deepEqual(fromFileText(toFileText([group])), [group]);
+  // Deleted again: a link leaves older versions out, a file keeps them.
+  group.events.push(makeEvent(group.events, { kind: 'x', id, value: null }));
+  assert.equal(await versionOf(group), 1);
+  assert.equal(JSON.parse(toFileText([group])).groups[0].v, 3);
 });
 
 test('stops unpacking a link that would fill the memory', async () => {

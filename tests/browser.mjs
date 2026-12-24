@@ -364,6 +364,72 @@ await step('several people can pay for one expense', async () => {
   await noor.context().close();
 });
 
+await step('an expense can be paid in another currency', async () => {
+  const tara = await phone('Tara');
+  await click(tara, 'New group');
+  await tara.getByLabel('Group name').fill('Paris');
+  await tara.getByLabel('Your name').fill('Tara');
+  await tara.getByLabel('Friend').first().fill('Jo');
+  await click(tara, 'Create group');
+  await click(tara, 'Add expense');
+  const save = () => tara.locator('form').getByRole('button', { name: /Add expense|Save changes/ }).click();
+  assert.equal(await tara.getByLabel('Currency').isVisible(), false);
+  await tara.getByLabel('Amount').fill('40');
+  await tara.getByLabel('What was it for?').fill('Museum');
+  await click(tara, 'Paid in another currency');
+  assert.equal(await tara.getByLabel('Currency').inputValue(), 'EUR');
+  await save();
+  await has(tara, 'Enter the exchange rate, such as 98.5.');
+  await tara.getByLabel('1 EUR in INR').fill('98.2');
+  await has(tara, 'EUR 40 = ₹3,928');
+  await tara.evaluate(() => scrollTo(0, 0));
+  await fits(tara, 'currency');
+  await save();
+  await has(tara, 'You get back ₹1,964');
+  await has(tara, 'You paid EUR 40');
+  await fits(tara, 'currency-list');
+
+  // The next one starts with the same currency and rate. Exact parts are typed in euros.
+  await click(tara, 'Add expense');
+  await tara.getByLabel('Amount').fill('10');
+  await tara.getByLabel('What was it for?').fill('Coffee');
+  await click(tara, 'Paid in another currency');
+  await has(tara, 'EUR 10 = ₹982');
+  await tara.getByText('Exact').click();
+  await tara.getByLabel('Jo', { exact: true }).fill('7.50');
+  await has(tara, 'EUR 2.50 still to assign.');
+  await tara.getByLabel('Tara (you)', { exact: true }).fill('2.50');
+  await save();
+  await has(tara, 'You get back ₹2,700.50');
+
+  // A friend sees the same balances and what was typed.
+  const jo = await phone('Jo');
+  await open(jo, await linkOf(tara));
+  await jo.getByLabel('Jo').check();
+  await click(jo, 'Add group to this phone');
+  await has(jo, 'You owe ₹2,700.50');
+  await jo.getByRole('link', { name: /Coffee/ }).click();
+  assert.equal(await jo.getByLabel('Amount').inputValue(), '10.00');
+  assert.equal(await jo.getByLabel('1 EUR in INR').inputValue(), '98.2');
+  assert.equal(await jo.getByLabel('Jo (you)', { exact: true }).inputValue(), '7.50');
+  await click(jo, 'Type 1 INR in EUR instead');
+  await jo.getByLabel('1 INR in EUR').fill('0.01');
+  await has(jo, 'EUR 10 = ₹1,000');
+  await jo.locator('form').getByRole('button', { name: 'Save changes' }).click();
+  await has(jo, 'You owe ₹2,714');
+  await open(tara, await linkOf(jo));
+  await has(tara, '1 EUR = 98.2 INR → EUR 10 at 1 INR = 0.01 EUR');
+  await click(tara, 'Add this change');
+  await tara.getByRole('link', { name: /Coffee/ }).click();
+  await click(tara, 'Paid in INR after all');
+  await tara.getByLabel('Amount').fill('900');
+  await tara.getByText('Equally').click();
+  await save();
+  await has(tara, 'You get back ₹2,414');
+  await tara.context().close();
+  await jo.context().close();
+});
+
 await step('a Splitwise export becomes a group with the same balances', async () => {
   const sheet = (name, ...rows) => {
     const path = new URL(name, shots).pathname;

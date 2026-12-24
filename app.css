@@ -99,6 +99,8 @@ input::placeholder { color: var(--soft); opacity: .75; }
 .wrong input, .wrong select, .wrong textarea { border-color: var(--owes); }
 .wrong .note, .problem { color: var(--owes); font-weight: 600; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 14px; align-items: start; }
+.cost, .abroad { display: grid; gap: 6px; }
+.cost .quiet { justify-self: start; text-align: left; }
 .names { display: grid; gap: 8px; }
 .inline { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; }
 .inline .button { margin-top: calc(1.5rem + 6px); }

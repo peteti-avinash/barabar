@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { explain, moneyIn } from '../js/explain.js';
 
 const names = { a: 'Asha', b: 'Ravi', c: 'Meena' };
-const words = { nameOf: (id) => names[id], money: moneyIn('INR') };
+const words = { nameOf: (id) => names[id], money: moneyIn('INR'), currency: 'INR' };
 const say = (k, before, v) => explain({ k, e: 'x', v }, before, words);
 const hotel = { n: 'Hotel', a: 90000, d: '2026-12-01', p: { a: 90000 }, s: { m: 'eq', v: { a: 1, b: 1, c: 1 } } };
 const paid = { n: 'Payment', a: 24000, d: '2026-12-02', p: { b: 24000 }, s: { m: 'ex', v: { a: 24000 } }, r: 1 };
@@ -33,4 +33,13 @@ test('a changed UPI ID is shown, old and new, with a warning', () => {
   const { details } = say('m', { n: 'Ravi', u: 'ravi@okbank' }, { n: 'Ravi', u: 'thief@okbank' });
   assert.deepEqual(details, ['UPI ID ravi@okbank → thief@okbank', 'Ask Ravi if this UPI ID is right before anyone pays it.']);
   assert.deepEqual(say('m', { n: 'Ravi' }, { n: 'Ravi', h: 1 }).details, ['has left the group']);
+});
+
+test('an amount in another currency is named, with its rate', () => {
+  const plain = (lines) => lines.map((l) => l.replace(/\u00a0/g, ' '));
+  const abroad = { ...hotel, a: 392800, p: { a: 392800 }, o: { c: 'EUR', a: 4000, r: '98.2' } };
+  assert.deepEqual(plain(say('x', undefined, abroad).details), ['paid by Asha, split equally between Asha, Meena, Ravi, 2026-12-01', 'EUR 40 at 1 EUR = 98.2 INR']);
+  const turned = { ...abroad, o: { c: 'EUR', a: 4000, r: '0.01', i: 1 }, a: 400000, p: { a: 400000 } };
+  assert.deepEqual(plain(say('x', abroad, turned).details), ['amount ₹3,928 → ₹4,000', 'other currency EUR 40 at 1 EUR = 98.2 INR → EUR 40 at 1 INR = 0.01 EUR']);
+  assert.deepEqual(plain(say('x', abroad, { ...hotel, a: 392800, p: { a: 392800 } }).details), ['other currency EUR 40 at 1 EUR = 98.2 INR → none']);
 });

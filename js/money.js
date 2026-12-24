@@ -72,6 +72,45 @@ export function parseAmount(text, currency) {
   return amount > 0 && amount <= MAX_AMOUNT ? amount : null;
 }
 
+/** A rate as it is kept: plain digits, no needless zeros, such as "98.2". */
+export const isRate = (v) =>
+  typeof v === 'string' && v !== '0' && /^(0|[1-9]\d{0,8})(\.\d{0,8}[1-9])?$/.test(v);
+
+/**
+ * Reads a typed exchange rate. Here "1.085" has three decimals, because rates
+ * often do. The form shows what the amount comes to, so a mix-up is visible.
+ */
+export function parseRate(text) {
+  const s = String(text).replace(/[\s\u00a0\u202f']/g, '');
+  if (!/^\d[\d.,]*$|^[.,]\d+$/.test(s)) return null;
+  const marks = s.match(/[.,]/g) ?? [];
+  const last = marks.at(-1);
+  const at = s.lastIndexOf(last);
+  const thousands = marks.length > 1
+    ? marks.every((m) => m === last)
+    : last === ',' && /^[1-9]\d{0,2},\d{3}$/.test(s);
+  const grouped = !marks.length || thousands ? s : s.slice(0, at);
+  if (/[.,]/.test(grouped) && !/^\d{1,3}([.,]\d{2,3})*[.,]\d{3}$/.test(grouped)) return null;
+  const whole = grouped.replace(/[.,]/g, '').replace(/^0+(?=\d)/, '') || '0';
+  const part = grouped === s ? '' : s.slice(at + 1).replace(/0+$/, '');
+  const rate = part ? `${whole}.${part}` : whole;
+  return isRate(rate) ? rate : null;
+}
+
+/**
+ * What an amount is worth in another currency, rounded to the smallest unit.
+ * `rate` is how much one `from` is in `to`, or the other way round when
+ * `inverse` is set. Null when it comes to nothing or to far too much.
+ */
+export function convert(amount, from, to, rate, inverse = false) {
+  const [whole, part = ''] = rate.split('.');
+  const [digits, scale] = [BigInt(whole + part), 10n ** BigInt(part.length)];
+  const top = BigInt(amount) * (inverse ? scale : digits) * 10n ** BigInt(decimalsOf(to));
+  const bottom = (inverse ? digits : scale) * 10n ** BigInt(decimalsOf(from));
+  const worth = (2n * top + bottom) / (2n * bottom);
+  return worth > 0n && worth <= BigInt(MAX_AMOUNT) ? Number(worth) : null;
+}
+
 /** Plain digits for an input field or a payment link: 12550 -> "125.50". */
 export function toPlain(amount, currency) {
   const decimals = decimalsOf(currency);
@@ -81,13 +120,16 @@ export function toPlain(amount, currency) {
   return `${sign}${digits.slice(0, -decimals)}.${digits.slice(-decimals)}`;
 }
 
-export function formatMoney(amount, currency, locale) {
+/** "EUR 40": for amounts that stand next to another currency. */
+export const withCode = (amount, currency) => formatMoney(amount, currency, undefined, 'code');
+
+export function formatMoney(amount, currency, locale, currencyDisplay = 'narrowSymbol') {
   const decimals = decimalsOf(currency);
   const whole = amount % 10 ** decimals === 0;
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,
-    currencyDisplay: 'narrowSymbol',
+    currencyDisplay,
     minimumFractionDigits: whole ? 0 : decimals,
     maximumFractionDigits: decimals
   }).format(amount / 10 ** decimals);

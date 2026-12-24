@@ -5,10 +5,12 @@
 import { cleanEvent, ID, isId, latestEvents, newId } from './core.js';
 import { CURRENCIES, FIRST_CURRENCIES } from './money.js';
 
-const VERSION = 2;
-// Version 2 only added currencies. Groups that don't need it are still written
-// as 1, so that phones without the update can open them.
-const versionFor = (currency) => (FIRST_CURRENCIES.includes(currency) ? 1 : 2);
+const VERSION = 3;
+// Version 2 added currencies, version 3 expenses paid in another currency.
+// Groups that don't need these are still written as 1, so that phones without
+// the update can open them.
+const versionFor = (currency, events) =>
+  events.some((e) => e.v?.o) ? 3 : FIRST_CURRENCIES.includes(currency) ? 1 : 2;
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_EVENTS = 20000;
 
@@ -18,17 +20,17 @@ const toRow = (e) => [e.i, e.t, e.w, e.b, e.k, e.e, e.v];
 const fromRow = ([i, t, w, b, k, e, v]) => ({ i, t, w, b, k, e, v });
 
 function toPayload(group, events) {
-  return { v: versionFor(group.currency), id: group.id, c: group.currency, ev: events.map(toRow) };
+  return { v: versionFor(group.currency, events), id: group.id, c: group.currency, ev: events.map(toRow) };
 }
 
 function fromPayload(p) {
   if (typeof p !== 'object' || p === null) throw new ReadError('damaged');
   if (Number.isInteger(p.v) && p.v > VERSION) throw new ReadError('newer');
-  if (![1, 2].includes(p.v) || !isId(p.id, ID.group) || !CURRENCIES.includes(p.c)) {
+  if (![1, 2, 3].includes(p.v) || !isId(p.id, ID.group) || !CURRENCIES.includes(p.c)) {
     throw new ReadError('damaged');
   }
   if (!Array.isArray(p.ev) || p.ev.length > MAX_EVENTS) throw new ReadError('damaged');
-  const events = p.ev.map((row) => (Array.isArray(row) ? cleanEvent(fromRow(row)) : null));
+  const events = p.ev.map((row) => (Array.isArray(row) ? cleanEvent(fromRow(row), p.c) : null));
   // Dropping only the bad parts would show wrong balances without saying so.
   if (events.includes(null) || !events.some((e) => e.k === 'g')) throw new ReadError('damaged');
   return { id: p.id, currency: p.c, events };

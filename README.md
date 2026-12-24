@@ -15,7 +15,7 @@ Split group expenses offline. No account, no server, no ads, no daily limit.
 ## What it does
 
 - Splits equally, by shares, or by exact amounts. Every paisa is accounted for. Several people can pay for one expense.
-- Knows about 150 currencies. Each group uses one.
+- Knows about 150 currencies. An expense can be in another currency than the group's: type the exchange rate you got, and Barabar converts it, also without internet.
 - Shows who owes whom, and a short list of payments that settles everything.
 - For groups in rupees, a button that opens your UPI app with the amount filled in. This is new and not yet tried with every UPI app. Some may refuse it, and then the UPI ID is there to type in.
 - Keeps every change your phone has seen, so a deleted or wrongly edited expense can be brought back.
@@ -49,10 +49,9 @@ The import was written from sample files. If yours doesn't open or a balance is 
 
 ## Not done yet
 
-- Expenses in another currency than the group's
 - Languages other than English
 
-Help with any of these is welcome. Please open an issue first for bigger changes.
+Help is welcome. Please open an issue first for bigger changes.
 
 ## Working on it
 

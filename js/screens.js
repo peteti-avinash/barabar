@@ -2,11 +2,11 @@ import {
   canUseLinks, findLinkText, fromFileText, fromLinkText, newGroupId, ReadError, toFileText, toLinkText
 } from './codec.js';
 import {
-  ID, isDate, isTooFarAhead, isUpi, latestEvents, makeEvent, mergeEvents, newId, paymentId, readBalances, readGroup, settleUp, splitAmount
+  fromOriginal, ID, isDate, isTooFarAhead, isUpi, latestEvents, makeEvent, mergeEvents, newId, paymentId, readBalances, readGroup, settleUp, splitAmount
 } from './core.js';
 import { field, h, toast, uid } from './dom.js';
 import { explain, moneyIn } from './explain.js';
-import { currencyNames, parseAmount, toPlain } from './money.js';
+import { convert, currencyNames, parseAmount, parseRate, toPlain, withCode } from './money.js';
 import { OUTSIDER, readSplitwise, toEvents } from './splitwise.js';
 import { allGroups, changeGroup, getGroup, keepData, lastBackup, noteBackup } from './store.js';
 
@@ -162,7 +162,7 @@ export async function newGroup() {
   const name = field('Group name', h('input', { maxlength: 60, autocomplete: 'off', placeholder: 'Goa trip', 'data-focus': true }));
   const currency = field('Currency', h('select', {}, currencyNames().map(({ code, name }) =>
     h('option', { value: code, selected: code === usual }, name === code ? code : `${name} (${code})`))),
-    'This stays the same for the whole group.');
+    'For the balances of the whole group. Single expenses can be in another one.');
   const people = h('div', { class: 'names' });
   const addPerson = (label, focus) => {
     const input = h('input', { maxlength: 40, autocomplete: 'off', 'aria-label': label, placeholder: label });
@@ -248,7 +248,7 @@ export async function expenses(r) {
       h('li', {}, h('a', { href: `#/g/${r.id}/x/${x.id}`, class: x.repayment ? 'row repaid' : 'row' },
         h('span', { class: 'row-main' },
           h('strong', {}, x.repayment ? `${who} paid ${isMe(r, receiver) ? 'you' : nameOf(group, receiver)}` : x.title),
-          h('small', {}, `${showDate(x.date)}${x.repayment ? '' : ` · ${who} paid`}`)),
+          h('small', {}, `${showDate(x.date)}${x.repayment ? '' : ` · ${who} paid${x.original ? ` ${withCode(x.original.a, x.original.c)}` : ''}`}`)),
         h('span', { class: 'row-side' }, h('strong', {}, money(x.amount, r.currency)), h('small', {}, effect))))
     ];
   });
@@ -271,15 +271,45 @@ export function expenseForm(r, itemId) {
   if (old?.repayment) return paymentForm(r, itemId);
 
   const id = old?.id ?? newId(ID.item);
-  const people = meFirst(r, group).filter((m) => !m.hidden || old?.split.v[m.id] || old?.paid[m.id]);
+  // What was typed: in the other currency if there was one.
+  const typed = old && { amount: old.original?.a ?? old.amount, currency: old.original?.c ?? r.currency,
+    paid: old.original?.p ?? old.paid, split: old.original?.v ?? old.split.v };
+  const people = meFirst(r, group).filter((m) => !m.hidden || typed?.split[m.id] || typed?.paid[m.id]);
   const name = (m) => (isMe(r, m.id) ? `${m.name} (you)` : m.name);
 
   const amount = field('Amount', h('input', { class: 'amount', inputmode: 'decimal', autocomplete: 'off', placeholder: '0',
-    value: old ? toPlain(old.amount, r.currency) : '', 'data-focus': !old, oninput: () => update() }));
+    value: old ? toPlain(typed.amount, typed.currency) : '', 'data-focus': !old, oninput: () => update() }));
+
+  let foreign = !!old?.original;
+  let inverse = !!old?.original?.i;
+  const usedBefore = group.expenses.filter((x) => x.original).sort((a, b) => b.changed - a.changed).map((x) => x.original);
+  const currency = field('Currency', h('select', { onchange: () => suggestRate() }, currencyNames().filter(({ code }) => code !== r.currency)
+    .map(({ code, name }) => h('option', { value: code }, name === code ? code : `${code} (${name})`))));
+  currency.input.value = old?.original?.c ?? usedBefore[0]?.c ?? (r.currency === 'EUR' ? 'USD' : 'EUR');
+  const rate = field('Rate', h('input', { inputmode: 'decimal', autocomplete: 'off', value: old?.original?.r ?? '', oninput: () => update() }));
+  const turn = button('', () => { inverse = !inverse; update(); }, 'quiet');
+  const abroad = h('div', { class: 'abroad' }, h('div', { class: 'pair' }, currency.el, rate.el), turn);
+  const toggle = button('', () => { foreign = !foreign; if (foreign && !rate.input.value) suggestRate(); else update(); }, 'quiet');
+  /** Starts with the rate that was used last for this currency. */
+  function suggestRate() {
+    const last = usedBefore.find((o) => o.c === currency.input.value);
+    rate.input.value = last?.r ?? '';
+    inverse = !!last?.i;
+    update();
+  }
+  const typedIn = () => (foreign ? currency.input.value : r.currency);
+  const show = (n) => (foreign ? withCode(n, typedIn()) : money(n, r.currency));
+  /** What the typed amount is in the group's currency, once the rate is there. */
+  const worthOf = (total) => {
+    const typedRate = foreign && parseRate(rate.input.value);
+    if (!total || !foreign) return total;
+    return typedRate ? convert(total, typedIn(), r.currency, typedRate, inverse) : null;
+  };
+
   const title = field('What was it for?', h('input', { maxlength: 120, autocomplete: 'off', placeholder: 'Dinner', value: old?.title ?? '' }));
   const payer = field('Who paid?', h('select', {}, people.map((m) => h('option', { value: m.id }, name(m)))));
   if (people.length > 1) payer.input.append(h('option', { value: SEVERAL }, 'Several people'));
-  const payers = people.map((m) => m.id).filter((p) => old?.paid[p]);
+  const payers = people.map((m) => m.id).filter((p) => typed?.paid[p]);
   payer.input.value = payers.length > 1 ? SEVERAL : old ? payers[0] : r.me && people.some((m) => m.id === r.me) ? r.me : people[0].id;
   const date = field('Date', h('input', { type: 'date', value: old?.date ?? today() }));
 
@@ -287,10 +317,10 @@ export function expenseForm(r, itemId) {
   const values = {
     eq: new Map(people.map((m) => [m.id, old?.split.m === 'eq' ? !!old.split.v[m.id] : old ? true : !m.hidden])),
     sh: new Map(people.map((m) => [m.id, old?.split.m === 'sh' ? String(old.split.v[m.id] ?? 0) : '1'])),
-    ex: new Map(people.map((m) => [m.id, old?.split.m === 'ex' && old.split.v[m.id] ? toPlain(old.split.v[m.id], r.currency) : '']))
+    ex: new Map(people.map((m) => [m.id, old?.split.m === 'ex' && typed.split[m.id] ? toPlain(typed.split[m.id], typed.currency) : '']))
   };
 
-  const paidBy = new Map(people.map((m) => [m.id, payers.length > 1 && old.paid[m.id] ? toPlain(old.paid[m.id], r.currency) : '']));
+  const paidBy = new Map(people.map((m) => [m.id, payers.length > 1 && typed.paid[m.id] ? toPlain(typed.paid[m.id], typed.currency) : '']));
   const payerNote = h('p', { class: 'note', role: 'status' });
   const payerBox = h('fieldset', {}, h('legend', {}, 'Who paid how much?'),
     h('ul', { class: 'split' }, people.map((m) => {
@@ -320,18 +350,18 @@ export function expenseForm(r, itemId) {
   }
 
   /** Amounts typed for each person, or the reason why they can't be saved. */
-  function readExact(typed, total, none) {
+  function readExact(entered, total, none) {
     const v = {};
     for (const m of people) {
-      const value = typed.get(m.id);
+      const value = entered.get(m.id);
       if (/^[0.,\s]*$/.test(value)) continue;
-      const n = parseAmount(value, r.currency);
+      const n = parseAmount(value, typedIn());
       if (!n) return { reason: `Check the amount for ${m.name}.` };
       v[m.id] = n;
     }
     if (!Object.keys(v).length) return { reason: none };
     const left = total ? total - Object.values(v).reduce((a, b) => a + b, 0) : 0;
-    if (left) return { reason: left > 0 ? `${money(left, r.currency)} still to assign.` : `${money(-left, r.currency)} too much assigned.` };
+    if (left) return { reason: left > 0 ? `${show(left)} still to assign.` : `${show(-left)} too much assigned.` };
     return { v };
   }
 
@@ -353,10 +383,18 @@ export function expenseForm(r, itemId) {
 
   function update() {
     const text = amount.input.value.trim();
-    const total = parseAmount(text, r.currency);
-    amount.say(total ? money(total, r.currency) : text ? 'Check this amount.' : undefined, !!text && !total);
+    const total = parseAmount(text, typedIn());
+    const worth = worthOf(total);
+    amount.say(total ? `${show(total)}${foreign && worth ? ` = ${money(worth, r.currency)}` : ''}` : text ? 'Check this amount.' : undefined, !!text && !total);
+    abroad.hidden = !foreign;
+    toggle.textContent = foreign ? `Paid in ${r.currency} after all` : 'Paid in another currency';
+    const [one, other] = inverse ? [r.currency, currency.input.value] : [currency.input.value, r.currency];
+    rate.el.querySelector('label').textContent = `1 ${one} in ${other}`;
+    turn.textContent = `Type 1 ${other} in ${one} instead`;
+    const oddRate = !!rate.input.value.trim() && !parseRate(rate.input.value);
+    rate.say(oddRate ? 'Check this rate.' : undefined, oddRate);
     const { v, reason } = readSplit(total);
-    const parts = v && total && !reason ? splitAmount(total, { m: mode, v }, id) : new Map();
+    const parts = v && worth && !reason ? splitAmount(worth, { m: mode, v }, id) : new Map();
     for (const [person, el] of shares) el.textContent = parts.has(person) ? money(parts.get(person), r.currency) : '';
     splitNote.textContent = reason ?? '';
     splitNote.className = 'note';
@@ -376,10 +414,14 @@ export function expenseForm(r, itemId) {
 
   const save = async (event) => {
     event.preventDefault();
-    const total = parseAmount(amount.input.value, r.currency);
+    const total = parseAmount(amount.input.value, typedIn());
     if (!total) {
       amount.say('Enter an amount, such as 250 or 99.50.', true);
       return amount.input.focus();
+    }
+    if (!worthOf(total)) {
+      rate.say(parseRate(rate.input.value) ? `Check the rate. This is too small or too big in ${r.currency}.` : 'Enter the exchange rate, such as 98.5.', true);
+      return rate.input.focus();
     }
     const what = title.input.value.trim();
     title.say(what ? undefined : 'Say what it was for.', !what);
@@ -398,13 +440,17 @@ export function expenseForm(r, itemId) {
       splitNote.textContent = reason;
       return (rows.querySelector('input.small') ?? rows.querySelector('input')).focus();
     }
-    await record(r.id, { kind: 'x', id, value: { n: what, a: total, d: date.input.value, p: paid.v, s: { m: mode, v } } });
+    const split = { m: mode, v };
+    const costs = foreign
+      ? fromOriginal({ c: typedIn(), a: total, r: parseRate(rate.input.value), i: inverse }, { id, currency: r.currency, paid: paid.v, split })
+      : { a: total, p: paid.v, s: split };
+    await record(r.id, { kind: 'x', id, value: { n: what, a: costs.a, d: date.input.value, p: costs.p, s: costs.s, ...(costs.o && { o: costs.o }) } });
     go(`g/${r.id}`, true);
   };
 
   drawRows();
   return page({ title: old ? 'Edit expense' : 'Add expense', back: `g/${r.id}`, form: true },
-    h('form', { onsubmit: save, novalidate: true }, amount.el, title.el, h('div', { class: 'pair' }, payer.el, date.el), payerBox,
+    h('form', { onsubmit: save, novalidate: true }, h('div', { class: 'cost' }, amount.el, toggle, abroad), title.el, h('div', { class: 'pair' }, payer.el, date.el), payerBox,
       h('fieldset', {}, h('legend', {}, 'Split'), picker, rows, splitNote),
       h('button', { class: 'button main' }, old ? 'Save changes' : 'Add expense'),
       old && deleteButton(r, id)));
@@ -422,7 +468,7 @@ function deleteButton(r, id) {
   }, 'quiet danger');
 }
 
-const toValue = (x) => ({ n: x.title, a: x.amount, d: x.date, p: x.paid, s: x.split, ...(x.repayment && { r: 1 }) });
+const toValue = (x) => ({ n: x.title, a: x.amount, d: x.date, p: x.paid, s: x.split, ...(x.repayment && { r: 1 }), ...(x.original && { o: x.original }) });
 const payment = (from, to, amount, date) => ({ n: 'Payment', a: amount, d: date, p: { [from]: amount }, s: { m: 'ex', v: { [to]: amount } }, r: 1 });
 
 // ---- Settle up ----
@@ -679,7 +725,7 @@ function incomingChanges(known, sent) {
   const missing = merged.filter((e) => !theirs.has(e.i)).length;
   const group = readGroup(events);
   const before = new Map(latestEvents(known.events).map((e) => [e.k + e.e, e.v]));
-  const words = { nameOf: (id) => nameOf(group, id), money: moneyIn(known.currency) };
+  const words = { nameOf: (id) => nameOf(group, id), money: moneyIn(known.currency), currency: known.currency };
   const lines = news.map((e) => {
     const text = explain(e, before.get(e.k + e.e) ?? undefined, words);
     const same = before.get(e.k + e.e) && e.v && !text.details.length;
@@ -827,7 +873,7 @@ export function history(r) {
   const group = readGroup(r.events);
   const current = new Set(latestEvents(r.events).map((e) => e.i));
   const seen = new Map();
-  const words = { nameOf: (id) => nameOf(group, id), money: moneyIn(r.currency) };
+  const words = { nameOf: (id) => nameOf(group, id), money: moneyIn(r.currency), currency: r.currency };
   const lines = r.events.map((e) => {
     const before = seen.get(e.k + e.e);
     seen.set(e.k + e.e, e.v ?? undefined);

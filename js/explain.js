@@ -1,12 +1,15 @@
 // Puts a change into words. It names everything that is different, because
 // this is what people read before they accept changes from somebody else.
 
-import { formatMoney } from './money.js';
+import { formatMoney, withCode } from './money.js';
 
 const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
+/** The rate the way it was typed: "1 EUR = 98.2 INR". */
+export const rateText = ({ c, r, i }, currency) => (i ? `1 ${currency} = ${r} ${c}` : `1 ${c} = ${r} ${currency}`);
+
 /** `nameOf` gives a person's name for an id, `money` shows an amount. */
-function words({ nameOf, money }) {
+function words({ nameOf, money, currency }) {
   const names = (record) => Object.keys(record).map(nameOf).sort();
   const parts = (record, show) => Object.entries(record).map(([id, n]) => `${nameOf(id)} ${show(n)}`).sort().join(', ');
   const payers = (v) => (Object.keys(v.p).length > 1 ? parts(v.p, money) : names(v.p).join());
@@ -16,7 +19,8 @@ function words({ nameOf, money }) {
     return m === 'eq' ? `equally between ${who.join(', ')}` : m === 'sh' ? `by shares: ${parts(v, String)}` : parts(v, money);
   };
   const title = (v) => (v.r ? `${list(names(v.p))} paid ${list(names(v.s.v))} ${money(v.a)}` : `${v.n}, ${money(v.a)}`);
-  return { payers, split, title };
+  const original = ({ o }) => o && `${withCode(o.a, o.c)} at ${rateText(o, currency)}`;
+  return { payers, split, title, original };
 }
 
 const arrow = (label, before, after) => (before === after ? null : `${label}${before || 'none'} → ${after || 'none'}`);
@@ -45,13 +49,14 @@ export function explain(event, before, options) {
 
   if (!v) return { headline: `Deleted: ${before ? say.title(before) : 'an entry'}`, details: [] };
   if (!before) {
-    return { headline: `New: ${say.title(v)}`, details: v.r ? [v.d] : [`paid by ${say.payers(v)}, split ${say.split(v.s)}, ${v.d}`] };
+    return { headline: `New: ${say.title(v)}`, details: v.r ? [v.d] : [`paid by ${say.payers(v)}, split ${say.split(v.s)}, ${v.d}`, say.original(v)].filter(Boolean) };
   }
   const details = v.r && before.r
     ? [arrow('', say.title(before), say.title(v))]
     : [
         arrow('', before.n, v.n),
         arrow('amount ', options.money(before.a), options.money(v.a)),
+        arrow('other currency ', say.original(before), say.original(v)),
         arrow('paid by ', say.payers(before), say.payers(v)),
         arrow('split ', say.split(before.s), say.split(v.s))
       ];
