@@ -94,6 +94,7 @@ await step('make a group and add an expense', async () => {
 await step('a friend opens the link and sees the same group', async () => {
   await open(ravi, await linkOf(asha));
   await has(ravi, 'Which one are you?');
+  await has(ravi, 'You need no account');
   await click(ravi, 'Add group to this phone');
   await has(ravi, 'Choose your name first.');
   await ravi.getByLabel('Ravi').check();
@@ -287,6 +288,26 @@ await step('a backup file restores everything on an empty phone', async () => {
   await fresh.getByLabel('Or choose a file').setInputFiles(other);
   await has(fresh, 'This is not a Barabar file or a Splitwise export.');
   await fresh.context().close();
+});
+
+await step('the app says where its source code is, and its link preview has a picture', async () => {
+  const dev = await phone('Dev');
+  const source = 'https://github.com/peteti-avinash/barabar';
+  assert.equal(await dev.getByRole('link', { name: 'Source code' }).getAttribute('href'), source);
+  await fits(dev, 'home-empty');
+  await click(dev, 'About and privacy');
+  assert.equal(await dev.getByRole('link', { name: 'Barabar on GitHub' }).getAttribute('href'), source);
+  assert.equal(await dev.getByRole('link', { name: 'write it there' }).getAttribute('href'), `${source}/issues`);
+  await fits(dev, 'about');
+  const picture = await dev.locator('meta[property="og:image"]').getAttribute('content');
+  const size = await dev.evaluate(async (path) => {
+    const image = new Image();
+    image.src = path;
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  }, picture.replace('https://peteti-avinash.github.io/barabar/', ''));
+  assert.deepEqual(size, [1200, 630]);
+  await dev.context().close();
 });
 
 await step('leaving in the middle of reading blocks nothing, and a failed save is not silent', async () => {
@@ -500,6 +521,7 @@ await step('names from a link are shown as plain text', async () => {
   });
   await open(asha, link);
   await has(asha, 'Which one are you?');
+  assert.equal(await asha.getByText('You need no account').count(), 0, 'only for people who have no group yet');
   assert.equal(await asha.locator('main img').count(), 0);
   await open(asha, `${link.slice(0, -30)}`);
   await has(asha, 'damaged or was cut short');

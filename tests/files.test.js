@@ -19,7 +19,8 @@ test('the version is the same everywhere', () => {
 test('nothing in the app talks to another website or writes HTML', () => {
   assert.match(read('index.html'), /default-src 'none'/);
   for (const f of readdirSync(new URL('../js', import.meta.url))) {
-    const code = read(`js/${f}`);
+    // The one address in the code: a link that people can tap.
+    const code = read(`js/${f}`).replace("const SOURCE = 'https://github.com/peteti-avinash/barabar';", '');
     assert.doesNotMatch(code, /innerHTML|insertAdjacentHTML|document\.write|\beval\(|https?:\/\//, f);
     assert.doesNotMatch(code, /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket/, f);
   }

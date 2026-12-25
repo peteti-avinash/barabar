@@ -116,6 +116,9 @@ function reveal(text, make) {
   return el;
 }
 
+const SOURCE = 'https://github.com/peteti-avinash/barabar';
+const website = (address, text) => h('a', { href: address, target: '_blank', rel: 'noreferrer' }, text);
+
 // ---- All groups ----
 
 const latestFirst = async () => (await allGroups()).sort((a, b) => (b.opened || 0) - (a.opened || 0));
@@ -142,7 +145,7 @@ export async function home() {
     h('div', { class: 'actions' },
       link('new', 'New group', 'button main'),
       link('open', 'Open a link or file', 'button')),
-    h('p', { class: 'foot' }, link('backup', 'Backup'), link('about', 'About and privacy')));
+    h('p', { class: 'foot' }, link('backup', 'Backup'), link('about', 'About and privacy'), website(SOURCE, 'Source code')));
 }
 
 export function missing() {
@@ -685,10 +688,10 @@ const asLines = ({ headline, details }) => h('div', {}, h('p', {}, headline), de
 
 async function incoming(sent) {
   const known = await getGroup(sent.id);
-  return known ? incomingChanges(known, sent) : incomingGroup(sent);
+  return known ? incomingChanges(known, sent) : incomingGroup(sent, !(await allGroups()).length);
 }
 
-function incomingGroup(sent) {
+function incomingGroup(sent, newHere) {
   const group = readGroup(sent.events);
   const spent = group.expenses.filter((x) => !x.repayment).reduce((n, x) => n + x.amount, 0);
   const name = uid();
@@ -704,6 +707,7 @@ function incomingGroup(sent) {
   };
   return page({ title: group.name, back: '', form: true,
     cover: h('p', { class: 'standing' }, `${plural(group.members.size, 'person', 'people')}, ${money(spent, sent.currency)} spent so far`) },
+    newHere && h('p', { class: 'hint' }, 'Barabar works out who owes whom in a group. You need no account, and the group is kept on this phone, not on a website.'),
     h('form', { onsubmit: save },
       h('fieldset', {}, h('legend', {}, 'Which one are you?'),
         h('ul', { class: 'split' }, choices.map((c) => {
@@ -921,5 +925,7 @@ export function about() {
       h('li', {}, 'It doesn\'t sync by itself. Send the group again after you change something.'),
       h('li', {}, 'It has no passwords. Anyone with a link can read that group and can send back changes. You see every change before you add it.'),
       h('li', {}, 'It can\'t tell whether a UPI payment went through. You mark it as paid.')),
+    h('h2', {}, 'Source code and help'),
+    h('p', {}, website(SOURCE, 'Barabar on GitHub'), ' has the source code. If something is wrong or missing, ', website(`${SOURCE}/issues`, 'write it there'), ', without your group\'s names.'),
     h('p', {}, 'Barabar is open source under the MIT licence. QR codes are made with qrcode-generator by Kazuhiko Arase, also MIT.'));
 }
