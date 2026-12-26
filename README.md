@@ -14,68 +14,38 @@ Split group expenses offline. No account, no server, no ads, no daily limit.
 
 ## What it does
 
-- Splits equally, by shares, or by exact amounts. Every paisa is accounted for. Several people can pay for one expense.
-- Knows about 150 currencies. An expense can be in another currency than the group's: type the exchange rate you got, and Barabar converts it, also without internet.
-- Shows who owes whom, and a short list of payments that settles everything.
-- For groups in rupees, a button that opens your UPI app with the amount filled in. This is new and not yet tried with every UPI app. Some may refuse it, and then the UPI ID is there to type in.
-- Keeps every change your phone has seen, so a deleted or wrongly edited expense can be brought back.
-- Brings a group over from Splitwise with the same balances (see below).
-- Works with no internet. Made for phones first. Tested in Chrome, Firefox and WebKitGTK (the engine Safari is built on) on a computer. Reports from real phones are welcome.
+- Works with no internet. Your groups stay on your phone.
+- Splits equally, by shares or by exact amounts. Several people can pay for one expense.
+- Rent and other costs that repeat are added by themselves, on every phone in the group.
+- You can type sums like `120+35.50×2` as the amount.
+- Knows about 150 currencies. One expense can be in another currency, at the rate you type.
+- Shows the few payments that settle everything. In rupee groups a button opens your UPI app with the amount filled in.
+- Brings your groups over from Splitwise with the same balances.
+- Keeps old versions, so you can bring back a deleted expense.
 
-## How sharing works
+## Sharing a group
 
-There is no server that keeps your group. You send the group to your friends as a link, a QR code or a file, for example in your group chat. When they add something, they send it back. Barabar joins both sides, and every phone that has seen the same changes shows the same balances.
-
-The expenses are inside the link, after the `#`. Browsers don't send that part to the website.
-
-**What this means for you**
+Send the group to your friends as a link, a QR code or a file. When they add something, they send it back, and Barabar joins both sides. If two people change the same expense, every phone keeps the same version.
 
 - Phones don't sync by themselves. Send the group again after you change something.
-- Anyone who has the link can read that group and can send back changes. You see all changes before you add them.
-- Your groups are only on your phone. Save a backup now and then (Backup, on the first screen). iPhones can erase the data of websites that aren't opened for a while.
-- If two people change the same expense while apart, one version is kept, the same one on every phone.
+- The expenses are inside the link, after the `#`, and browsers don't send that part to the website. But anyone who has the link can read the group.
+- Save a backup now and then. iPhones can erase the data of websites that aren't opened for a while.
 
-If you want phones to sync automatically, try [Spliit](https://github.com/spliit-app/spliit) or [SplitPro](https://github.com/oss-apps/split-pro). Both are open source and use a server.
+If you want automatic sync, try [Spliit](https://github.com/spliit-app/spliit) or [SplitPro](https://github.com/oss-apps/split-pro). Both are open source and use a server.
 
 ## Coming from Splitwise
 
 1. On the Splitwise website, open the group and choose "Export as spreadsheet". In the app, look in the settings of the group.
 2. In Barabar, choose "Bring a group from Splitwise" and pick that file. It is read on your phone and not sent anywhere.
-3. Compare the balances, choose your name and create the group. Then share it, so that only one of you has to do this.
+3. Compare the balances, choose your name and create the group.
 
-The file says how much each entry changed everybody's balance, not who paid what. Barabar works out the payer from that. Balances match, but when several people paid for one entry, the amounts they paid may differ from what was typed in Splitwise. In a currency without decimals, such as the Chilean peso, parts of a unit are rounded. Categories, notes and receipts are not brought over.
+The file doesn't say who paid when several people paid for one entry, so those amounts can differ. The balances stay the same. Categories, notes and receipts are not brought over.
 
-The import was written from sample files. If yours doesn't open or a balance is different, please open an issue (without your real names).
+## Good to know
 
-## Not done yet
+I tested it in Chrome, Firefox and WebKitGTK (close to Safari) on a computer, but not yet on a real phone or with a real UPI app. If something doesn't work, please [open an issue](https://github.com/peteti-avinash/barabar/issues), without your group's real names.
 
-- Languages other than English
-
-Help is welcome. Please open an issue first for bigger changes.
-
-## Working on it
-
-There is no build step: the files in this repository are the app.
-
-```sh
-npm install            # only needed for the browser tests
-npm start              # http://localhost:8080
-npm test               # merging, money and link checks
-npm run test:browser   # two phones in a real Chrome
-```
-
-| File | What it holds |
-| --- | --- |
-| `js/core.js` | Changes, merging, splitting, balances, settling up |
-| `js/money.js` | Reading and writing amounts |
-| `js/codec.js` | Links and files, and checking what comes in |
-| `js/splitwise.js` | Reading a Splitwise export |
-| `js/explain.js` | Putting changes into words |
-| `js/store.js` | Saving on the phone |
-| `js/screens.js`, `js/app.js` | What you see |
-| `sw.js` | Offline copy. Raise `VERSION` here and in `package.json` for every release |
-
-Phones must keep agreeing with each other, so don't change how `core.js` merges or splits without raising the format version in `codec.js`.
+It is only in English so far. To help with the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

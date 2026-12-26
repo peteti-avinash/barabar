@@ -2,11 +2,12 @@ import {
   canUseLinks, findLinkText, fromFileText, fromLinkText, newGroupId, ReadError, toFileText, toLinkText
 } from './codec.js';
 import {
-  fromOriginal, ID, isDate, isTooFarAhead, isUpi, latestEvents, makeEvent, mergeEvents, newId, paymentId, readBalances, readGroup, settleUp, splitAmount
+  fromOriginal, ID, isDate, isTooFarAhead, isUpi, latestEvents, makeEvent, mergeEvents, newId, paymentId, readBalances, readGroup, repeated, repeatId, settleUp, splitAmount
 } from './core.js';
 import { field, h, toast, uid } from './dom.js';
-import { explain, moneyIn } from './explain.js';
-import { convert, currencyNames, parseAmount, parseRate, toPlain, withCode } from './money.js';
+import { explain, howOften, moneyIn } from './explain.js';
+import { convert, currencyNames, parseRate, parseSum, toPlain, withCode } from './money.js';
+import { changeRule, dueDates, EARLIEST, HOW_OFTEN, MAX_VERSIONS, nextDue } from './repeat.js';
 import { OUTSIDER, readSplitwise, toEvents } from './splitwise.js';
 import { allGroups, changeGroup, getGroup, keepData, lastBackup, noteBackup } from './store.js';
 
@@ -21,6 +22,7 @@ const today = () => {
   const d = new Date();
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 };
+const readNow = (r) => readGroup(r.events, today());
 const showDate = (date) =>
   new Date(`${date}T12:00`).toLocaleDateString(undefined, {
     day: 'numeric', month: 'short', year: date.slice(0, 4) === today().slice(0, 4) ? undefined : 'numeric'
@@ -126,7 +128,7 @@ const latestFirst = async () => (await allGroups()).sort((a, b) => (b.opened || 
 export async function home() {
   const records = await latestFirst();
   const list = records.map((r) => {
-    const group = readGroup(r.events);
+    const group = readNow(r);
     const mine = r.me ? balanceText(readBalances(group).get(r.me) ?? 0, r.currency) : plural(group.members.size, 'person', 'people');
     return h('li', {}, h('a', { href: `#/g/${r.id}`, class: 'row' },
       h('span', { class: 'row-main' }, h('strong', {}, group.name), h('small', {}, plural(group.expenses.length, 'entry', 'entries'))),
@@ -232,7 +234,7 @@ function sendBar(r) {
 }
 
 export async function expenses(r) {
-  const group = readGroup(r.events);
+  const group = readNow(r);
   changeGroup(r.id, (g) => g && { ...g, opened: Date.now() }, { quiet: true }).catch(() => {});
   let month = '';
   const rows = group.expenses.flatMap((x) => {
@@ -251,14 +253,15 @@ export async function expenses(r) {
       h('li', {}, h('a', { href: `#/g/${r.id}/x/${x.id}`, class: x.repayment ? 'row repaid' : 'row' },
         h('span', { class: 'row-main' },
           h('strong', {}, x.repayment ? `${who} paid ${isMe(r, receiver) ? 'you' : nameOf(group, receiver)}` : x.title),
-          h('small', {}, `${showDate(x.date)}${x.repayment ? '' : ` · ${who} paid${x.original ? ` ${withCode(x.original.a, x.original.c)}` : ''}`}`)),
+          h('small', {}, `${showDate(x.date)}${x.rule ? ' · repeats' : ''}${x.repayment ? '' : ` · ${who} paid${x.original ? ` ${withCode(x.original.a, x.original.c)}` : ''}`}`)),
         h('span', { class: 'row-side' }, h('strong', {}, money(x.amount, r.currency)), h('small', {}, effect))))
     ];
   });
   return groupPage(r, group, 'expenses',
     rows.length ? h('ul', { class: 'ledger' }, rows)
       : h('div', { class: 'empty' }, h('h2', {}, 'No expenses yet'), h('p', {}, 'Add the first one, then share the group so everyone has it on their phone.')),
-    rows.length > 0 && h('p', { class: 'foot' }, link(`g/${r.id}/history`, 'See all changes')),
+    (rows.length > 0 || group.rules.size > 0) && h('p', { class: 'foot' },
+      running(group).length > 0 && link(`g/${r.id}/repeats`, 'Repeating expenses'), link(`g/${r.id}/history`, 'See all changes')),
     sendBar(r));
 }
 
@@ -267,13 +270,20 @@ export async function expenses(r) {
 const SEVERAL = 'several';
 const MODES = [['eq', 'Equally'], ['sh', 'By shares'], ['ex', 'Exact']];
 
-export function expenseForm(r, itemId) {
-  const group = readGroup(r.events);
-  const old = itemId && group.expenses.find((x) => x.id === itemId);
+export const changeRepeat = (r, ruleId) => expenseForm(r, undefined, ruleId);
+
+export function expenseForm(r, itemId, ruleId) {
+  const group = readNow(r);
+  const rule = ruleId && running(group).find((x) => x.id === ruleId);
+  if (ruleId && !rule) return page({ title: 'Stopped', back: `g/${r.id}` }, h('p', {}, 'This expense no longer repeats. ', link(`g/${r.id}/history`, 'See all changes')));
+  // A change that is still to come is changed itself, not the one before it.
+  const now = rule?.rule.l.at(-1);
+  const old = rule ? { title: now.n, amount: now.a, paid: now.p, split: now.s, date: now.d > today() ? now.d : rule.next }
+    : itemId && group.expenses.find((x) => x.id === itemId);
   if (itemId && !old) return page({ title: 'Deleted', back: `g/${r.id}` }, h('p', {}, 'This entry was deleted. ', link(`g/${r.id}/history`, 'See all changes')));
   if (old?.repayment) return paymentForm(r, itemId);
 
-  const id = old?.id ?? newId(ID.item);
+  const id = ruleId ?? old?.id ?? newId(ID.item);
   // What was typed: in the other currency if there was one.
   const typed = old && { amount: old.original?.a ?? old.amount, currency: old.original?.c ?? r.currency,
     paid: old.original?.p ?? old.paid, split: old.original?.v ?? old.split.v };
@@ -314,7 +324,14 @@ export function expenseForm(r, itemId) {
   if (people.length > 1) payer.input.append(h('option', { value: SEVERAL }, 'Several people'));
   const payers = people.map((m) => m.id).filter((p) => typed?.paid[p]);
   payer.input.value = payers.length > 1 ? SEVERAL : old ? payers[0] : r.me && people.some((m) => m.id === r.me) ? r.me : people[0].id;
-  const date = field('Date', h('input', { type: 'date', value: old?.date ?? today() }));
+  const date = field('Date', h('input', { type: 'date', value: old?.date ?? today(), oninput: () => { date.say(); update(); } }));
+  const often = field('Repeats', h('select', { onchange: () => update() }, !rule && h('option', { value: '' }, 'Never'),
+    HOW_OFTEN.map(([value, text]) => h('option', { value }, text)),
+    rule && !HOW_OFTEN.some(([value]) => value === now.q) && h('option', { value: now.q }, howOften(now.q))));
+  if (rule) often.input.value = now.q;
+  const mayRepeat = !itemId;
+  /** The last date that has come already. Changes only count after it. */
+  const past = rule && dueDates(group.rules.get(ruleId), today()).at(-1)?.date;
 
   let mode = old?.split.m ?? 'eq';
   const values = {
@@ -358,7 +375,7 @@ export function expenseForm(r, itemId) {
     for (const m of people) {
       const value = entered.get(m.id);
       if (/^[0.,\s]*$/.test(value)) continue;
-      const n = parseAmount(value, typedIn());
+      const n = parseSum(value, typedIn());
       if (!n) return { reason: `Check the amount for ${m.name}.` };
       v[m.id] = n;
     }
@@ -386,18 +403,29 @@ export function expenseForm(r, itemId) {
 
   function update() {
     const text = amount.input.value.trim();
-    const total = parseAmount(text, typedIn());
+    const total = parseSum(text, typedIn());
     const worth = worthOf(total);
-    amount.say(total ? `${show(total)}${foreign && worth ? ` = ${money(worth, r.currency)}` : ''}` : text ? 'Check this amount.' : undefined, !!text && !total);
+    const wrong = !!text && !total && !isUnfinished(text);
+    amount.say(total ? `${show(total)}${foreign && worth ? ` = ${money(worth, r.currency)}` : ''}` : wrong ? 'Check this amount.' : undefined, wrong);
+    // Rates change, so somebody has to look at every expense in another currency.
+    often.el.hidden = !mayRepeat || foreign;
+    toggle.hidden = repeats();
+    date.el.querySelector('label').textContent = rule ? 'Changes from' : repeats() ? 'First date' : 'Date';
+    const valid = isDate(date.input.value);
+    const after = repeats() && valid && nextDue({ l: [timed({}).l.at(-1)] }, date.input.value).date;
+    often.say(after ? `The one after that is on ${showDate(after)}.` : undefined);
+    if (rule && valid && !date.el.classList.contains('wrong')) {
+      date.say(rule.next < date.input.value ? `It still comes on ${showDate(rule.next)} as before. To skip that, stop it and add a new one.` : undefined);
+    }
     abroad.hidden = !foreign;
-    toggle.textContent = foreign ? `Paid in ${r.currency} after all` : 'Paid in another currency';
+    toggle.textContent = foreign ? `Back to ${r.currency}` : 'Other currency';
     const [one, other] = inverse ? [r.currency, currency.input.value] : [currency.input.value, r.currency];
     rate.el.querySelector('label').textContent = `1 ${one} in ${other}`;
     turn.textContent = `Type 1 ${other} in ${one} instead`;
     const oddRate = !!rate.input.value.trim() && !parseRate(rate.input.value);
     rate.say(oddRate ? 'Check this rate.' : undefined, oddRate);
     const { v, reason } = readSplit(total);
-    const parts = v && worth && !reason ? splitAmount(worth, { m: mode, v }, id) : new Map();
+    const parts = v && worth && !reason ? splitAmount(worth, { m: mode, v }, repeats() ? repeatId(id, date.input.value) : id) : new Map();
     for (const [person, el] of shares) el.textContent = parts.has(person) ? money(parts.get(person), r.currency) : '';
     splitNote.textContent = reason ?? '';
     splitNote.className = 'note';
@@ -405,6 +433,13 @@ export function expenseForm(r, itemId) {
     payerNote.textContent = payerBox.hidden ? '' : readPaid(total).reason ?? '';
     payerNote.className = 'note';
   }
+
+  const repeats = () => mayRepeat && !foreign && !!often.input.value;
+  /** The rule with these costs, from the date in the form. */
+  const timed = (costs) => {
+    const version = { ...costs, d: date.input.value, q: often.input.value };
+    return rule ? changeRule(group.rules.get(ruleId), version) : { l: [version] };
+  };
 
   const readPaid = (total) => (payer.input.value === SEVERAL
     ? readExact(paidBy, total, 'Write down what each person paid.')
@@ -417,7 +452,7 @@ export function expenseForm(r, itemId) {
 
   const save = async (event) => {
     event.preventDefault();
-    const total = parseAmount(amount.input.value, typedIn());
+    const total = parseSum(amount.input.value, typedIn());
     if (!total) {
       amount.say('Enter an amount, such as 250 or 99.50.', true);
       return amount.input.focus();
@@ -431,6 +466,12 @@ export function expenseForm(r, itemId) {
     if (!what) return title.input.focus();
     date.say(isDate(date.input.value) ? undefined : 'Choose a date.', !isDate(date.input.value));
     if (!isDate(date.input.value)) return date.input.focus();
+    const tooEarly = !repeats() ? '' : date.input.value < EARLIEST ? `Choose a date after ${showDate(EARLIEST)}.`
+      : past && date.input.value <= past ? `Choose a date after ${showDate(past)}. You can change earlier ones one by one.` : '';
+    if (tooEarly) {
+      date.say(tooEarly, true);
+      return date.input.focus();
+    }
     const paid = readPaid(total);
     if (paid.reason) {
       payerNote.className = 'problem';
@@ -447,24 +488,47 @@ export function expenseForm(r, itemId) {
     const costs = foreign
       ? fromOriginal({ c: typedIn(), a: total, r: parseRate(rate.input.value), i: inverse }, { id, currency: r.currency, paid: paid.v, split })
       : { a: total, p: paid.v, s: split };
+    if (repeats()) {
+      const value = timed({ n: what, a: costs.a, p: costs.p, s: costs.s });
+      if (value.l.length > MAX_VERSIONS) return void toast('This was changed too often. Stop it and add it again.');
+      await record(r.id, { kind: 'r', id, value });
+      go(rule ? `g/${r.id}/repeats` : `g/${r.id}`, true);
+      if (date.input.value > today()) toast(`${what} ${rule ? 'changes' : 'starts'} on ${showDate(date.input.value)}.`);
+      return;
+    }
     await record(r.id, { kind: 'x', id, value: { n: what, a: costs.a, d: date.input.value, p: costs.p, s: costs.s, ...(costs.o && { o: costs.o }) } });
     go(`g/${r.id}`, true);
   };
 
   drawRows();
-  return page({ title: old ? 'Edit expense' : 'Add expense', back: `g/${r.id}`, form: true },
-    h('form', { onsubmit: save, novalidate: true }, h('div', { class: 'cost' }, amount.el, toggle, abroad), title.el, h('div', { class: 'pair' }, payer.el, date.el), payerBox,
-      h('fieldset', {}, h('legend', {}, 'Split'), picker, rows, splitNote),
+  return page({ title: rule ? 'Change repeating expense' : old ? 'Edit expense' : 'Add expense', back: rule ? `g/${r.id}/repeats` : `g/${r.id}`, form: true },
+    old?.rule && h('p', { class: 'hint' }, 'This expense repeats. Here you change only this one. ', running(group).some((x) => x.id === old.rule) && link(`g/${r.id}/repeats`, 'Change or stop the others')),
+    rule && h('p', { class: 'hint' }, 'Expenses before the date below stay as they are.'),
+    h('form', { onsubmit: save, novalidate: true }, h('div', { class: 'cost' }, amount.el, h('div', { class: 'tools' }, signs(amount.input), toggle), abroad), title.el, h('div', { class: 'pair' }, payer.el, date.el), payerBox,
+      h('fieldset', {}, h('legend', {}, 'Split'), picker, rows, splitNote), often.el,
       h('button', { class: 'button main' }, old ? 'Save changes' : 'Add expense'),
-      old && deleteButton(r, id)));
+      old && !rule && deleteButton(r, id)));
 }
+
+/** Keys for sums, because the number pad of a phone has none. */
+function signs(input) {
+  const insert = (sign) => {
+    input.focus();
+    input.setRangeText(sign, input.selectionStart, input.selectionEnd, 'end');
+    input.dispatchEvent(new Event('input'));
+  };
+  return h('div', { class: 'signs', role: 'group', 'aria-label': 'Calculate' }, [['+', 'Plus'], ['−', 'Minus'], ['×', 'Times'], ['÷', 'Divided by']].map(([sign, label]) =>
+    // Taking the press here keeps the keyboard open.
+    button(sign, () => insert(sign), 'sign', { 'aria-label': label, onpointerdown: (e) => e.preventDefault() })));
+}
+const isUnfinished = (text) => /[-+×÷*/xX−]\s*$/.test(text);
 
 function deleteButton(r, id) {
   return button('Delete', async () => {
-    const before = readGroup(r.events).expenses.find((x) => x.id === id);
+    const before = readNow(r).expenses.find((x) => x.id === id);
     await record(r.id, { kind: 'x', id, value: null });
     go(`g/${r.id}`, true);
-    toast('Deleted.', { label: 'Undo', run: async () => {
+    toast(before.rule ? 'Only this one was deleted.' : 'Deleted.', { label: 'Undo', run: async () => {
       await record(r.id, { kind: 'x', id, value: toValue(before) });
       refresh();
     } });
@@ -474,10 +538,41 @@ function deleteButton(r, id) {
 const toValue = (x) => ({ n: x.title, a: x.amount, d: x.date, p: x.paid, s: x.split, ...(x.repayment && { r: 1 }), ...(x.original && { o: x.original }) });
 const payment = (from, to, amount, date) => ({ n: 'Payment', a: amount, d: date, p: { [from]: amount }, s: { m: 'ex', v: { [to]: amount } }, r: 1 });
 
+// ---- Expenses that repeat ----
+
+/** The ones that have not been stopped, the next to come first. */
+const running = (group) => [...group.rules].flatMap(([id, rule]) => {
+  const next = nextDue(rule, today());
+  return next ? { id, rule, now: next.version, next: next.date } : [];
+}).sort((a, b) => (a.next < b.next ? -1 : a.next > b.next ? 1 : a.id < b.id ? -1 : 1));
+
+export function repeats(r) {
+  const group = readNow(r);
+  const cards = running(group).map(({ id, rule, now, next }) => {
+    const stop = async () => {
+      await record(r.id, { kind: 'r', id, value: { l: rule.l, u: today() } });
+      refresh();
+      toast(`${now.n} no longer repeats.`, { label: 'Undo', run: async () => { await record(r.id, { kind: 'r', id, value: rule }); refresh(); } });
+    };
+    const payers = Object.keys(now.p);
+    const who = payers.length > 1 ? plural(payers.length, 'person', 'people') : nameOrYou(r, group, payers[0]);
+    const between = Object.keys(now.s.v).map((m) => nameOf(group, m)).join(', ');
+    const later = rule.l.slice(rule.l.indexOf(now) + 1).map((v) => `From ${showDate(v.d)}: ${v.n}, ${money(v.a, r.currency)}.`);
+    return h('li', { class: 'payment' },
+      h('p', {}, h('strong', {}, `${now.n}, ${money(now.a, r.currency)}`)),
+      h('p', {}, `${howOften(now.q)}, next on ${showDate(next)}. ${who} paid, for ${between}.`),
+      later.length > 0 && h('p', {}, later.join(' ')),
+      h('div', { class: 'actions' }, link(`g/${r.id}/repeat/${id}`, 'Change', 'button'), button('Stop', stop)));
+  });
+  return page({ title: 'Repeating expenses', back: `g/${r.id}` },
+    h('p', {}, 'These are added by themselves on every phone that has this group. You only need to send the group again after you change or stop one.'),
+    cards.length ? h('ul', { class: 'payments' }, cards) : h('p', {}, 'Nothing repeats now. To start one, add an expense and choose how often it repeats.'));
+}
+
 // ---- Settle up ----
 
 export function settle(r) {
-  const group = readGroup(r.events);
+  const group = readNow(r);
   const balances = readBalances(group);
   const most = Math.max(1, ...[...balances.values()].map(Math.abs));
   const chart = meFirst(r, group).filter((m) => !m.hidden || balances.get(m.id)).map((m) => {
@@ -522,7 +617,7 @@ function upiPay(target, amount, groupName) {
 }
 
 export function paymentForm(r, itemId) {
-  const group = readGroup(r.events);
+  const group = readNow(r);
   const old = itemId && group.expenses.find((x) => x.id === itemId);
   const id = old?.id ?? newId(ID.item);
   const options = () => meFirst(r, group).map((m) => h('option', { value: m.id }, isMe(r, m.id) ? `${m.name} (you)` : m.name));
@@ -533,13 +628,13 @@ export function paymentForm(r, itemId) {
   to.input.value = old ? Object.keys(old.split.v)[0] : ids.find((i) => i !== from.input.value) ?? ids[0];
   const amount = field('Amount', h('input', { class: 'amount', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: old ? toPlain(old.amount, r.currency) : '', 'data-focus': !old,
     oninput: () => {
-      const n = parseAmount(amount.input.value, r.currency);
+      const n = parseSum(amount.input.value, r.currency);
       amount.say(n ? money(n, r.currency) : undefined);
     } }));
   const date = field('Date', h('input', { type: 'date', value: old?.date ?? today() }));
   const save = async (event) => {
     event.preventDefault();
-    const n = parseAmount(amount.input.value, r.currency);
+    const n = parseSum(amount.input.value, r.currency);
     if (!n) {
       amount.say('Enter an amount, such as 250 or 99.50.', true);
       return amount.input.focus();
@@ -552,14 +647,14 @@ export function paymentForm(r, itemId) {
     go(`g/${r.id}/settle`, true);
   };
   return page({ title: old ? 'Edit payment' : 'Write down a payment', back: `g/${r.id}/settle`, form: true },
-    h('form', { onsubmit: save, novalidate: true }, amount.el, from.el, to.el, date.el,
+    h('form', { onsubmit: save, novalidate: true }, h('div', { class: 'cost' }, amount.el, signs(amount.input)), from.el, to.el, date.el,
       h('button', { class: 'button main' }, 'Save payment'), old && deleteButton(r, id)));
 }
 
 // ---- People and group settings ----
 
 export function people(r) {
-  const group = readGroup(r.events);
+  const group = readNow(r);
   const balances = readBalances(group);
   const taken = (name, except) => [...group.members.values()].some((m) => m.id !== except && m.name.toLowerCase() === name.toLowerCase());
 
@@ -583,6 +678,8 @@ export function people(r) {
       const value = { n: m.name, ...(m.upi && { u: m.upi }), ...(!m.hidden && { h: 1 }) };
       await record(r.id, { kind: 'm', id: m.id, value });
       refresh();
+      const still = !m.hidden && running(group).filter(({ rule }) => { const { p, s } = rule.l.at(-1); return p[m.id] || s.v[m.id]; }).map(({ now }) => now.n);
+      if (still.length) toast(`${m.name} is still part of ${still.join(', ')}, which repeats.`, { label: 'Change', run: () => go(`g/${r.id}/repeats`) });
     };
     return h('li', {}, h('details', {},
       h('summary', {}, h('strong', {}, m.name), isMe(r, m.id) && ' (you)', m.hidden && h('small', {}, ' · left the group')),
@@ -631,7 +728,7 @@ export function people(r) {
 // ---- Sending ----
 
 export async function share(r) {
-  const group = readGroup(r.events);
+  const group = readNow(r);
   const url = canUseLinks() ? `${location.origin}${location.pathname}#g=${await toLinkText(r)}` : '';
   const message = `${group.name}: open this to see the expenses and add yours.\n${url}`;
   const fits = url && url.length <= LINK_LIMIT;
@@ -692,7 +789,7 @@ async function incoming(sent) {
 }
 
 function incomingGroup(sent, newHere) {
-  const group = readGroup(sent.events);
+  const group = readNow(sent);
   const spent = group.expenses.filter((x) => !x.repayment).reduce((n, x) => n + x.amount, 0);
   const name = uid();
   const choices = [...group.members.values()].filter((m) => !m.hidden).map((m) => ({ id: m.id, label: m.name })).concat({ id: '', label: 'I\'m not on this list' });
@@ -718,7 +815,7 @@ function incomingGroup(sent, newHere) {
 }
 
 function incomingChanges(known, sent) {
-  const mine = readGroup(known.events);
+  const mine = readNow(known);
   if (known.currency !== sent.currency) return page({ title: 'Can\'t open this', back: '' }, h('p', {}, reasonText(new ReadError('damaged'))));
   if (isTooFarAhead(known.events, sent.events)) throw new ReadError('damaged');
   const { events } = mergeEvents(known.events, sent.events);
@@ -727,8 +824,12 @@ function incomingChanges(known, sent) {
   const merged = latestEvents(events);
   const news = merged.filter((e) => !old.has(e.i));
   const missing = merged.filter((e) => !theirs.has(e.i)).length;
-  const group = readGroup(events);
+  const group = readGroup(events, today());
   const before = new Map(latestEvents(known.events).map((e) => [e.k + e.e, e.v]));
+  // The rule may be new as well, together with an expense that was changed later.
+  for (const list of [known.events, events]) {
+    for (const [id, { value }] of repeated(list, today())) if (!before.has(`x${id}`)) before.set(`x${id}`, value);
+  }
   const words = { nameOf: (id) => nameOf(group, id), money: moneyIn(known.currency), currency: known.currency };
   const lines = news.map((e) => {
     const text = explain(e, before.get(e.k + e.e) ?? undefined, words);
@@ -874,20 +975,23 @@ export function openShared() {
 // ---- History ----
 
 export function history(r) {
-  const group = readGroup(r.events);
+  const group = readNow(r);
   const current = new Set(latestEvents(r.events).map((e) => e.i));
-  const seen = new Map();
+  // An expense that repeats is only stored once somebody changes it.
+  const due = repeated(r.events, today());
+  const seen = new Map([...due].map(([id, { value }]) => [`x${id}`, value]));
   const words = { nameOf: (id) => nameOf(group, id), money: moneyIn(r.currency), currency: r.currency };
   const lines = r.events.map((e) => {
     const before = seen.get(e.k + e.e);
     seen.set(e.k + e.e, e.v ?? undefined);
     const text = explain(e, before, words);
     if (before && e.v && !text.details.length) text.details.push('saved again without a difference');
-    const restore = e.k === 'x' && e.v && !current.has(e.i) && button('Restore', async () => {
-      await record(r.id, { kind: 'x', id: e.e, value: e.v });
+    const lost = e.k === 'x' && (e.v ? !current.has(e.i) && e.v : current.has(e.i) && due.get(e.e)?.value);
+    const restore = lost && button('Restore', async () => {
+      await record(r.id, { kind: 'x', id: e.e, value: lost });
       refresh();
       toast('Restored.');
-    }, 'quiet', { 'aria-label': `Restore ${e.v.n}, ${money(e.v.a, r.currency)}` });
+    }, 'quiet', { 'aria-label': `Restore ${lost.n}, ${money(lost.a, r.currency)}` });
     return h('li', {}, h('div', {}, asLines(text),
       h('small', {}, [e.b && nameOrYou(r, group, e.b), new Date(e.w * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(', '))), restore);
   });

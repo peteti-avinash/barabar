@@ -2,11 +2,16 @@
 // this is what people read before they accept changes from somebody else.
 
 import { formatMoney, withCode } from './money.js';
+import { HOW_OFTEN } from './repeat.js';
 
 const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /** The rate the way it was typed: "1 EUR = 98.2 INR". */
 export const rateText = ({ c, r, i }, currency) => (i ? `1 ${currency} = ${r} ${c}` : `1 ${c} = ${r} ${currency}`);
+
+/** "Every month", also for a rhythm that this version doesn't offer. */
+export const howOften = (q) =>
+  HOW_OFTEN.find(([value]) => value === q)?.[1] ?? `Every ${q.slice(1)} ${q[0] === 'w' ? 'weeks' : 'months'}`;
 
 /** `nameOf` gives a person's name for an id, `money` shows an amount. */
 function words({ nameOf, money, currency }) {
@@ -45,6 +50,21 @@ export function explain(event, before, options) {
     ].filter(Boolean);
     if (v.u && v.u !== before.u) details.push(`Ask ${v.n} if this UPI ID is right before anyone pays it.`);
     return { headline: before.n, details };
+  }
+
+  if (k === 'r') {
+    const line = (x) => `from ${x.d}: ${say.title(x)}, ${howOften(x.q).toLowerCase()}, paid by ${say.payers(x)}, split ${say.split(x.s)}${x.j ? `, on day ${x.j} in longer months` : ''}`;
+    const lines = (rule) => rule.l.map(line);
+    const now = lines(v);
+    const old = before ? lines(before) : [];
+    return {
+      headline: before ? `Repeats: ${say.title(before.l.at(-1))}` : `New, repeats: ${say.title(v.l.at(-1))}`,
+      details: [
+        ...old.filter((x) => !now.includes(x)).map((x) => `no longer ${x}`),
+        ...now.filter((x) => !old.includes(x)),
+        v.u !== before?.u && (v.u ? `stopped, the last day is ${v.u}` : 'goes on again')
+      ].filter(Boolean)
+    };
   }
 
   if (!v) return { headline: `Deleted: ${before ? say.title(before) : 'an entry'}`, details: [] };

@@ -4,12 +4,13 @@
 //
 //   event = {
 //     i: event id, t: logical clock, w: time made (seconds), b: member who made it
-//     k: 'g' group | 'm' member | 'x' expense
+//     k: 'g' group | 'm' member | 'x' expense | 'r' expense that repeats
 //     e: id of the thing it is about ('' for the group itself)
 //     v: the whole new value, or null when deleted
 //   }
 
 import { convert, CURRENCIES, isRate, MAX_AMOUNT } from './money.js';
+import { cleanTiming, dueDates, MAX_VERSIONS } from './repeat.js';
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz234567';
 export const ID = { group: 16, event: 10, item: 8 };
@@ -57,19 +58,50 @@ export function latestEvents(events) {
   return [...latest.values()].sort(inOrder);
 }
 
-/** The group as it stands now. */
-export function readGroup(events) {
-  const group = { name: '', members: new Map(), expenses: [] };
+/** The id of a repeating expense on one date, the same on every phone. */
+export function repeatId(rule, date) {
+  let [a, b] = [0x2f6b9d31, 0x51c3a7e5];
+  for (const c of rule + date) {
+    a = Math.imul(a ^ c.charCodeAt(0), 0x9e3779b1);
+    b = Math.imul(b ^ c.charCodeAt(0), 0x85ebca77);
+    a ^= b >>> 15;
+    b ^= a >>> 13;
+  }
+  return Array.from({ length: ID.item }, (_, n) => LETTERS[((n < 4 ? a : b) >>> ((n % 4) * 5 + 12)) & 31]).join('');
+}
+
+/** What the repeating expenses come to up to `today`, before anybody edited one: id -> { rule, value, w }. */
+export function repeated(events, today) {
+  const found = new Map();
+  for (const { k, e: rule, v, w } of latestEvents(events)) {
+    if (k !== 'r') continue;
+    for (const { date, version: { n, a, p, s } } of dueDates(v, today)) {
+      found.set(repeatId(rule, date), { rule, value: { n, a, d: date, p, s }, w });
+    }
+  }
+  return found;
+}
+
+/**
+ * The group as it stands on the day `today`, written as "2027-01-31". Without
+ * a day, expenses that repeat are left out.
+ */
+export function readGroup(events, today = '') {
+  const group = { name: '', members: new Map(), expenses: [], rules: new Map() };
+  const due = repeated(events, today);
+  const add = (id, v, w) => group.expenses.push({
+    id, title: v.n, amount: v.a, date: v.d, paid: v.p, split: v.s,
+    repayment: !!v.r, changed: w, ...(v.o && { original: v.o }), ...(due.has(id) && { rule: due.get(id).rule })
+  });
+  const stored = new Set();
   for (const { k, e, v, w } of latestEvents(events)) {
     if (k === 'g' && v) group.name = v.n;
     if (k === 'm' && v) group.members.set(e, { id: e, name: v.n, upi: v.u || '', hidden: !!v.h });
-    if (k === 'x' && v) {
-      group.expenses.push({
-        id: e, title: v.n, amount: v.a, date: v.d, paid: v.p, split: v.s,
-        repayment: !!v.r, changed: w, ...(v.o && { original: v.o })
-      });
-    }
+    if (k === 'r') group.rules.set(e, v);
+    if (k === 'x') stored.add(e);
+    if (k === 'x' && v) add(e, v, w);
   }
+  for (const [id, { value, w }] of due) if (!stored.has(id)) add(id, value, w);
   const byName = ([a, m], [b, n]) => m.name.localeCompare(n.name, 'en') || (a < b ? -1 : 1);
   group.members = new Map([...group.members].sort(byName));
   group.expenses.sort(
@@ -243,6 +275,18 @@ function cleanExpense(v, about) {
   return clean;
 }
 
+function cleanRule(v) {
+  if (!isRecord(v) || !Array.isArray(v.l) || !v.l.length || v.l.length > MAX_VERSIONS) return null;
+  const l = v.l.map((version) => {
+    const costs = cleanExpense(version, {});
+    const timing = costs && !costs.r && cleanTiming(version);
+    return timing ? { ...costs, ...timing } : null;
+  });
+  if (l.includes(null) || l.some((version, i) => i && version.d <= l[i - 1].d)) return null;
+  if (v.u === undefined) return { l };
+  return isDate(v.u) ? { l, u: v.u } : null;
+}
+
 function cleanMember(v) {
   if (!isRecord(v) || !isText(v.n, 40)) return null;
   const clean = { n: v.n };
@@ -259,14 +303,15 @@ export function cleanEvent(e, currency) {
   if (!isRecord(e) || !isId(e.i, ID.event)) return null;
   if (!isWhole(e.t, 1e12) || !isWhole(e.w, 1e11)) return null;
   if (e.b !== '' && !isId(e.b, ID.item)) return null;
-  if (!['g', 'm', 'x'].includes(e.k)) return null;
+  if (!['g', 'm', 'x', 'r'].includes(e.k)) return null;
   if (e.k === 'g' ? e.e !== '' : !isId(e.e, ID.item)) return null;
 
   let v = null;
   if (e.k === 'g') v = isRecord(e.v) && isText(e.v.n, 60) ? { n: e.v.n } : null;
   if (e.k === 'm') v = cleanMember(e.v);
   if (e.k === 'x' && e.v !== null) v = cleanExpense(e.v, { id: e.e, currency });
-  // Only expenses can be deleted. People can only be hidden, because removing
+  if (e.k === 'r') v = cleanRule(e.v);
+  // Only expenses can be deleted. What repeats is stopped, so that past ones stay. People can only be hidden, because removing
   // someone who is part of an expense would change everybody's balance.
   if (!v && !(e.k === 'x' && e.v === null)) return null;
   return { i: e.i, t: e.t, w: e.w, b: e.b, k: e.k, e: e.e, v };

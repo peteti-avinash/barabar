@@ -43,3 +43,16 @@ test('an amount in another currency is named, with its rate', () => {
   assert.deepEqual(plain(say('x', abroad, turned).details), ['amount ₹3,928 → ₹4,000', 'other currency EUR 40 at 1 EUR = 98.2 INR → EUR 40 at 1 INR = 0.01 EUR']);
   assert.deepEqual(plain(say('x', abroad, { ...hotel, a: 392800, p: { a: 392800 } }).details), ['other currency EUR 40 at 1 EUR = 98.2 INR → none']);
 });
+
+test('an expense that repeats says how often, from when, and what changed', () => {
+  const rent = { ...hotel, n: 'Rent', d: '2027-01-31', q: 'm1' };
+  const more = { ...rent, a: 100000, p: { a: 100000 }, d: '2027-02-28', j: 31 };
+  const line = 'from 2027-01-31: Rent, ₹900, every month, paid by Asha, split equally between Asha, Meena, Ravi';
+  const next = 'from 2027-02-28: Rent, ₹1,000, every month, paid by Asha, split equally between Asha, Meena, Ravi, on day 31 in longer months';
+  assert.deepEqual(say('r', undefined, { l: [rent] }), { headline: 'New, repeats: Rent, ₹900', details: [line] });
+  assert.deepEqual(say('r', { l: [rent] }, { l: [rent, more] }), { headline: 'Repeats: Rent, ₹900', details: [next] });
+  assert.deepEqual(say('r', { l: [rent] }, { l: [more] }).details, [`no longer ${line}`, next]);
+  assert.deepEqual(say('r', { l: [rent] }, { l: [rent], u: '2027-03-01' }).details, ['stopped, the last day is 2027-03-01']);
+  assert.deepEqual(say('r', { l: [rent], u: '2027-03-01' }, { l: [rent] }).details, ['goes on again']);
+  assert.match(say('r', undefined, { l: [{ ...rent, q: 'w3' }] }).details[0], /, every 3 weeks,/);
+});

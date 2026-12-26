@@ -5,14 +5,17 @@
 import { cleanEvent, ID, isId, latestEvents, newId } from './core.js';
 import { CURRENCIES, FIRST_CURRENCIES } from './money.js';
 
-const VERSION = 3;
-// Version 2 added currencies, version 3 expenses paid in another currency.
+const VERSION = 4;
+// Version 2 added currencies, version 3 expenses paid in another currency,
+// version 4 expenses that repeat.
 // Groups that don't need these are still written as 1, so that phones without
 // the update can open them.
 const versionFor = (currency, events) =>
-  events.some((e) => e.v?.o) ? 3 : FIRST_CURRENCIES.includes(currency) ? 1 : 2;
+  events.some((e) => e.k === 'r') ? 4 : events.some((e) => e.v?.o) ? 3 : FIRST_CURRENCIES.includes(currency) ? 1 : 2;
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_EVENTS = 20000;
+// Each one can make hundreds of expenses, which would freeze a phone.
+const MAX_RULES = 1000;
 
 export class ReadError extends Error {}
 
@@ -26,11 +29,12 @@ function toPayload(group, events) {
 function fromPayload(p) {
   if (typeof p !== 'object' || p === null) throw new ReadError('damaged');
   if (Number.isInteger(p.v) && p.v > VERSION) throw new ReadError('newer');
-  if (![1, 2, 3].includes(p.v) || !isId(p.id, ID.group) || !CURRENCIES.includes(p.c)) {
+  if (![1, 2, 3, 4].includes(p.v) || !isId(p.id, ID.group) || !CURRENCIES.includes(p.c)) {
     throw new ReadError('damaged');
   }
   if (!Array.isArray(p.ev) || p.ev.length > MAX_EVENTS) throw new ReadError('damaged');
   const events = p.ev.map((row) => (Array.isArray(row) ? cleanEvent(fromRow(row), p.c) : null));
+  if (new Set(events.filter((e) => e?.k === 'r').map((e) => e.e)).size > MAX_RULES) throw new ReadError('damaged');
   // Dropping only the bad parts would show wrong balances without saying so.
   if (events.includes(null) || !events.some((e) => e.k === 'g')) throw new ReadError('damaged');
   return { id: p.id, currency: p.c, events };

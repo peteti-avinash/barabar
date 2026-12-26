@@ -100,6 +100,9 @@ input::placeholder { color: var(--soft); opacity: .75; }
 .wrong .note, .problem { color: var(--owes); font-weight: 600; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 14px; align-items: start; }
 .cost, .abroad { display: grid; gap: 6px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.signs { display: flex; gap: 6px; }
+.sign { font: inherit; font-size: 1.25rem; font-weight: 600; width: 2.6rem; padding: 0; min-height: 44px; border: 1.5px solid var(--rule); border-radius: 8px; background: var(--sheet); color: var(--ink); cursor: pointer; }
 .cost .quiet { justify-self: start; text-align: left; }
 .names { display: grid; gap: 8px; }
 .inline { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; }

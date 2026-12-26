@@ -271,6 +271,182 @@ await step('a changed UPI ID, payer or split is shown before it is added', async
   await fits(asha, 'review');
 });
 
+await step('rent that repeats comes by itself on both phones, and can be changed and stopped', async () => {
+  const at = (p, day) => p.clock.setFixedTime(new Date(`${day}T10:00:00+05:30`));
+  const [nila, omar] = [await phone('Nila', { timezoneId: 'Asia/Kolkata' }), await phone('Omar', { timezoneId: 'Asia/Kolkata', colorScheme: 'dark' })];
+  for (const p of [nila, omar]) await at(p, '2027-01-31');
+  await click(nila, 'New group');
+  await nila.getByLabel('Group name').fill('Flat');
+  await nila.getByLabel('Your name').fill('Nila');
+  await nila.getByLabel('Friend').first().fill('Omar');
+  await click(nila, 'Create group');
+  await click(nila, 'Add expense');
+  await nila.getByLabel('Amount').fill('20000');
+  await nila.getByLabel('What was it for?').fill('Rent');
+  await nila.getByLabel('Repeats').selectOption('Every month');
+  await has(nila, 'The one after that is on 28 Feb.');
+  assert.equal(await nila.getByRole('button', { name: 'Other currency' }).count(), 0);
+  await fits(nila, 'add-repeating');
+  await nila.locator('form').getByRole('button', { name: 'Add expense' }).click();
+  await has(nila, 'You get back ₹10,000');
+  const flat = new URL(nila.url()).hash;
+  await open(omar, await linkOf(nila));
+  await omar.getByLabel('Omar').check();
+  await click(omar, 'Add group to this phone');
+  await has(omar, 'You owe ₹10,000');
+
+  // Two months later, without internet and without a new link.
+  for (const p of [nila, omar]) {
+    await at(p, '2027-03-31');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await p.context().setOffline(true);
+    await p.reload();
+  }
+  await has(nila, 'You get back ₹30,000');
+  await has(omar, 'You owe ₹30,000');
+  assert.equal(await omar.getByRole('link', { name: /Rent.*repeats/ }).count(), 3);
+  await fits(omar, 'repeating-dark');
+  for (const p of [nila, omar]) await p.context().setOffline(false);
+
+  // Omar corrects one month. Nila makes it dearer from April and says so.
+  await omar.getByRole('link', { name: /28 Feb/ }).click();
+  await has(omar, 'Here you change only this one.');
+  await fits(omar, 'edit-repeated-dark');
+  await omar.getByLabel('Amount').fill('18000');
+  await click(omar, 'Save changes');
+  await has(omar, 'You owe ₹29,000');
+  await click(nila, 'Repeating expenses');
+  await has(nila, 'Every month, next on 30 Apr. You paid, for Nila, Omar.');
+  await fits(nila, 'repeats');
+  await click(nila, 'Change');
+  assert.equal(await nila.getByLabel('Changes from').inputValue(), '2027-04-30');
+  await nila.getByLabel('Changes from').fill('2027-03-31');
+  await nila.getByLabel('Amount').fill('24000');
+  await click(nila, 'Save changes');
+  await has(nila, 'Choose a date after 31 Mar.');
+  await nila.getByLabel('Changes from').fill('2027-05-05');
+  await has(nila, 'It still comes on 30 Apr as before.');
+  await nila.getByLabel('Changes from').fill('2027-04-30');
+  assert.equal(await nila.getByText('It still comes').count(), 0);
+  assert.equal(await nila.getByText('Choose a date after 31 Mar.').count(), 0);
+  await fits(nila, 'change-repeating');
+  await click(nila, 'Save changes');
+  await has(nila, 'Rent changes on 30 Apr.');
+  await has(nila, 'Rent, ₹24,000');
+  await nila.goto(`${base}${flat}`);
+  await has(nila, 'You get back ₹30,000');
+
+  const swap = async () => {
+    const links = [await linkOf(nila), await linkOf(omar)];
+    for (const [p, link] of [[omar, links[0]], [nila, links[1]]]) {
+      await open(p, link);
+      await p.locator('.changes').waitFor();
+      await fits(p, `review-repeating-${p === nila ? 'nila' : 'omar'}`);
+      await p.getByRole('button', { name: /^Add (this|these) change/ }).click();
+      await p.getByRole('link', { name: 'Add expense' }).waitFor();
+    }
+  };
+  await open(omar, await linkOf(nila));
+  await has(omar, 'Repeats: Rent, ₹20,000');
+  await has(omar, 'from 2027-04-30: Rent, ₹24,000, every month, paid by Nila, split equally between Nila, Omar, on day 31 in longer months');
+  await omar.goto(`${base}${flat}`);
+  await open(nila, await linkOf(omar));
+  await has(nila, 'amount ₹20,000 → ₹18,000');
+  await nila.goto(`${base}${flat}`);
+  await swap();
+  for (const p of [nila, omar]) {
+    await at(p, '2027-05-31');
+    await p.reload();
+    await p.locator('.ledger').waitFor();
+    assert.deepEqual((await p.locator('.ledger').innerText()).match(/₹\d\d,000/g).filter((x) => !['₹10,000', '₹12,000'].includes(x)), ['₹24,000', '₹24,000', '₹20,000', '₹18,000', '₹20,000']);
+  }
+
+  // A phone that has the group but never heard of the rent.
+  const pia = await phone('Pia', { timezoneId: 'Asia/Kolkata' });
+  await at(pia, '2027-05-31');
+  await open(pia, await omar.evaluate(async () => {
+    const { toLinkText } = await import('./js/codec.js');
+    const { getGroup } = await import('./js/store.js');
+    const g = await getGroup(location.hash.split('/')[2]);
+    return `${location.origin}${location.pathname}#g=${await toLinkText({ ...g, events: g.events.filter((e) => 'gm'.includes(e.k)) })}`;
+  }));
+  await pia.getByLabel('Omar').check();
+  await click(pia, 'Add group to this phone');
+  await has(pia, 'No expenses yet');
+  await open(pia, await linkOf(omar));
+  await has(pia, 'New, repeats: Rent, ₹24,000');
+  await has(pia, 'amount ₹20,000 → ₹18,000');
+  assert.equal(await pia.getByText('New: Rent').count(), 0);
+  await pia.context().close();
+
+  // One is deleted and brought back, then it is stopped.
+  await omar.getByRole('link', { name: /31 May/ }).click();
+  await click(omar, 'Delete');
+  await has(omar, 'Only this one was deleted.');
+  assert.equal(await omar.getByRole('link', { name: /Rent/ }).count(), 4);
+  await omar.goto(`${base}${flat}/history`);
+  await has(omar, 'Deleted: Rent, ₹24,000');
+  await omar.getByRole('button', { name: 'Restore Rent, ₹24,000' }).click();
+  await omar.goto(`${base}${flat}`);
+  await omar.getByRole('link', { name: /31 May/ }).waitFor();
+  await click(omar, 'Repeating expenses');
+  await click(omar, 'Stop');
+  await has(omar, 'Nothing repeats now.');
+  await click(omar, 'Undo');
+  await has(omar, 'Every month, next on 30 Jun.');
+  await click(omar, 'Stop');
+  await has(omar, 'Nothing repeats now.');
+  await open(nila, await linkOf(omar));
+  await has(nila, 'stopped, the last day is 2027-05-31');
+  await click(nila, 'Add these changes');
+  await nila.getByRole('link', { name: 'Add expense' }).waitFor();
+  await at(nila, '2027-09-30');
+  await nila.reload();
+  await nila.locator('.ledger').waitFor();
+  assert.equal(await nila.getByRole('link', { name: /Rent/ }).count(), 5);
+  assert.equal(await nila.getByRole('link', { name: 'Repeating expenses' }).count(), 0);
+
+  // Somebody who leaves is still in it: say so.
+  await nila.goto(`${base}${flat}/add`);
+  await nila.getByLabel('Amount').fill('500');
+  await nila.getByLabel('What was it for?').fill('Internet');
+  await nila.getByLabel('First date').or(nila.getByLabel('Date', { exact: true })).fill('2027-10-15');
+  await nila.getByLabel('Repeats').selectOption('Every 2 weeks');
+  await nila.locator('form').getByRole('button', { name: 'Add expense' }).click();
+  await has(nila, 'Internet starts on 15 Oct.');
+  assert.equal(await nila.getByRole('link', { name: /Internet/ }).count(), 0);
+  await nila.goto(`${base}${flat}/people`);
+  await nila.locator('summary', { hasText: 'Omar' }).click();
+  await click(nila, 'Has left the group');
+  await has(nila, 'Omar is still part of Internet, which repeats.');
+  await nila.context().close();
+  await omar.context().close();
+});
+
+await step('sums in the amount field, also with the keys on the screen', async () => {
+  await asha.goto(`${base}${group}/add`);
+  const amount = asha.getByLabel('Amount');
+  await amount.pressSequentially('120');
+  await asha.getByRole('button', { name: 'Plus' }).click();
+  assert.equal(await amount.evaluate((el) => document.activeElement === el), true);
+  assert.equal(await asha.locator('.cost .wrong').count(), 0);
+  await asha.keyboard.type('35.50');
+  await asha.getByRole('button', { name: 'Times' }).click();
+  await asha.keyboard.type('2');
+  await has(asha, '₹191');
+  await fits(asha, 'add-sum');
+  await amount.fill('5-9');
+  await has(asha, 'Check this amount.');
+  await amount.fill('3 x 80');
+  await asha.getByLabel('What was it for?').fill('Tickets');
+  await asha.locator('form').getByRole('button', { name: 'Add expense' }).click();
+  await asha.getByRole('link', { name: /Tickets.*₹240/ }).waitFor();
+  await asha.getByRole('link', { name: /Tickets/ }).click();
+  assert.equal(await amount.inputValue(), '240.00');
+  await click(asha, 'Delete');
+  await has(asha, 'Deleted.');
+});
+
 await step('a backup file restores everything on an empty phone', async () => {
   await asha.goto(`${base}#/backup`);
   const [file] = await Promise.all([asha.waitForEvent('download'), click(asha, 'Save 1 group')]);
@@ -397,7 +573,7 @@ await step('an expense can be paid in another currency', async () => {
   assert.equal(await tara.getByLabel('Currency').isVisible(), false);
   await tara.getByLabel('Amount').fill('40');
   await tara.getByLabel('What was it for?').fill('Museum');
-  await click(tara, 'Paid in another currency');
+  await click(tara, 'Other currency');
   assert.equal(await tara.getByLabel('Currency').inputValue(), 'EUR');
   await save();
   await has(tara, 'Enter the exchange rate, such as 98.5.');
@@ -414,7 +590,7 @@ await step('an expense can be paid in another currency', async () => {
   await click(tara, 'Add expense');
   await tara.getByLabel('Amount').fill('10');
   await tara.getByLabel('What was it for?').fill('Coffee');
-  await click(tara, 'Paid in another currency');
+  await click(tara, 'Other currency');
   await has(tara, 'EUR 10 = ₹982');
   await tara.getByText('Exact').click();
   await tara.getByLabel('Jo', { exact: true }).fill('7.50');
@@ -442,7 +618,7 @@ await step('an expense can be paid in another currency', async () => {
   await has(tara, '1 EUR = 98.2 INR → EUR 10 at 1 INR = 0.01 EUR');
   await click(tara, 'Add this change');
   await tara.getByRole('link', { name: /Coffee/ }).click();
-  await click(tara, 'Paid in INR after all');
+  await click(tara, 'Back to INR');
   await tara.getByLabel('Amount').fill('900');
   await tara.getByText('Equally').click();
   await save();

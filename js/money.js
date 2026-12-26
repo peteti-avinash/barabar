@@ -72,6 +72,35 @@ export function parseAmount(text, currency) {
   return amount > 0 && amount <= MAX_AMOUNT ? amount : null;
 }
 
+/**
+ * Reads an amount that may be a sum, such as "12 + 3.50" or "3 × 80 - 20".
+ * Every number has to be clear by itself, and only the result is rounded.
+ */
+export function parseSum(text, currency) {
+  const s = String(text).replace(/[\u2212\u2013]/g, '-').replace(/[*xX]/g, '×').replace(/\//g, '÷');
+  if (!/[-+×÷]/.test(s)) return parseAmount(s, currency);
+  let [top, bottom] = [0n, 1n];
+  for (const [, sign, term] of s.matchAll(/([-+]?)([^-+]*)/g)) {
+    if (!sign && !term) continue;
+    const [first, ...rest] = term.split(/(?=[×÷])/);
+    const money = parseAmount(first, currency);
+    if (!money) return null;
+    let [n, d] = [BigInt(money), 1n];
+    for (const part of rest) {
+      const number = parseRate(part.slice(1));
+      if (!number) return null;
+      const [whole, decimals = ''] = number.split('.');
+      const [value, scale] = [BigInt(whole + decimals), 10n ** BigInt(decimals.length)];
+      [n, d] = part[0] === '×' ? [n * value, d * scale] : [n * scale, d * value];
+    }
+    top = top * d + (sign === '-' ? -n : n) * bottom;
+    bottom *= d;
+  }
+  if (top <= 0n) return null;
+  const amount = (2n * top + bottom) / (2n * bottom);
+  return amount > 0n && amount <= BigInt(MAX_AMOUNT) ? Number(amount) : null;
+}
+
 /** A rate as it is kept: plain digits, no needless zeros, such as "98.2". */
 export const isRate = (v) =>
   typeof v === 'string' && v !== '0' && /^(0|[1-9]\d{0,8})(\.\d{0,8}[1-9])?$/.test(v);

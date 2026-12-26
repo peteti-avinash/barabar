@@ -1,6 +1,6 @@
 // Decides which screen to show. Addresses after the "#":
 //   #/            all groups          #/new, #/open, #/splitwise, #/backup, #/about
-//   #/g/ID        one group           #/g/ID/settle, /add, /x/ID, /pay, /people, /share, /history
+//   #/g/ID        one group           #/g/ID/settle, /add, /x/ID, /pay, /people, /share, /history, /repeats, /repeat/ID
 //   #g=...        a group sent by somebody else
 
 import { findLinkText } from './codec.js';
@@ -20,7 +20,7 @@ async function build() {
     const record = await getGroup(id);
     if (!record) return screens.missing();
     const make = { settle: screens.settle, add: screens.expenseForm, x: screens.expenseForm, pay: screens.paymentForm,
-      people: screens.people, share: screens.share, history: screens.history }[part] ?? screens.expenses;
+      people: screens.people, share: screens.share, history: screens.history, repeats: screens.repeats, repeat: screens.changeRepeat }[part] ?? screens.expenses;
     return make(record, item);
   }
   return ({ new: screens.newGroup, open: screens.openShared, splitwise: screens.fromSplitwise, backup: screens.backup, about: screens.about }[page] ?? screens.home)();
@@ -53,6 +53,13 @@ addEventListener('unhandledrejection', (event) => {
 });
 // A page that Safari kept frozen may be out of date when somebody comes back.
 addEventListener('pageshow', (event) => event.persisted && !isForm && show({ keepPlace: true }));
+// Expenses that repeat may have come due since yesterday.
+let day = new Date().toDateString();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || day === new Date().toDateString()) return;
+  day = new Date().toDateString();
+  if (!isForm) show({ keepPlace: true });
+});
 addEventListener('barabar:refresh', () => show({ keepPlace: true }));
 // A change made in another tab. Don't redraw a form somebody is filling in.
 onOtherTab(() => !isForm && show({ keepPlace: true }));

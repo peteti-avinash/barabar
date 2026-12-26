@@ -61,7 +61,7 @@ test('refuses the whole link when one entry is not valid', async () => {
 });
 
 test('asks for an update when the link comes from a newer version', async () => {
-  await refuses(fromLinkText(pack({ v: 4 })), 'newer');
+  await refuses(fromLinkText(pack({ v: 5 })), 'newer');
 });
 
 test('groups in an older currency still open on phones without the update', async () => {
@@ -107,4 +107,20 @@ test('refuses files from other apps', () => {
 
 test('link length for real group sizes', async (t) => {
   for (const n of [5, 20, 50, 100, 200]) t.diagnostic(`${n} expenses: ${(await toLinkText(trip(n))).length} characters`);
+});
+
+test('only a group with something that repeats needs version 4', async () => {
+  const group = trip(2);
+  const versionOf = async (g) => JSON.parse(inflateRawSync(Buffer.from(await toLinkText(g), 'base64url'))).v;
+  const [payer] = readGroup(group.events).members.keys();
+  assert.equal(await versionOf(group), 1);
+  const value = { l: [{ n: 'Rent', a: 500, d: '2027-01-31', p: { [payer]: 500 }, s: { m: 'eq', v: { [payer]: 1 } }, q: 'm1' }] };
+  const id = newId(ID.item);
+  group.events.push(makeEvent(group.events, { kind: 'r', id, value }));
+  assert.equal(await versionOf(group), 4);
+  for (let i = 0; i < 1005; i++) group.events.push(makeEvent(group.events, { kind: 'r', id, value: { ...value, u: '2027-05-01' } }));
+  assert.deepEqual(readGroup((await fromLinkText(await toLinkText(group))).events, '2027-04-01'), readGroup(group.events, '2027-04-01'));
+  assert.deepEqual(fromFileText(toFileText([group])), [group]);
+  for (let i = 0; i < 1000; i++) group.events.push(makeEvent(group.events, { kind: 'r', id: newId(ID.item), value }));
+  await refuses(fromLinkText(await toLinkText(group)), 'damaged');
 });

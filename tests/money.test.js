@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { convert, CURRENCIES, currencyNames, formatMoney, isRate, parseAmount, parseRate, toPlain, withCode } from '../js/money.js';
+import { convert, CURRENCIES, currencyNames, formatMoney, isRate, parseAmount, parseRate, parseSum, toPlain, withCode } from '../js/money.js';
 
 test('reads amounts the way people type them', () => {
   const cases = [
@@ -75,4 +75,17 @@ test('converts with the decimals of both currencies and rounds once', () => {
   assert.equal(convert(1, 'VND', 'INR', '0.0034'), null);
   assert.equal(convert(1e13, 'KWD', 'VND', '85000'), null);
   assert.equal(withCode(4000, 'EUR').replace(/\s/g, ' ').replace('40 EUR', 'EUR 40'), 'EUR 40');
+});
+
+test('sums in the amount field', () => {
+  const sums = [
+    ['12+3.50', 1550], ['12 + 3,50', 1550], ['100-0.01', 9999], ['100 − 40 – 10', 5000], ['3×80', 24000], ['3 x 80 * 2', 48000],
+    ['1,250.50 + 1,25,000', 12625050], ['100÷3', 3333], ['100/3*3', 10000], ['200/3', 6667], ['250 × 1.18', 29500], ['10 + 2×5 − 8÷4', 1800],
+    ['0.1+0.2', 30], ['500', 50000], ['99.50', 9950], ['1÷3+1÷3+1÷3', 100]
+  ];
+  for (const [text, amount] of sums) assert.equal(parseSum(text, 'INR'), amount, text);
+  assert.equal(parseSum('1000×3÷7', 'JPY'), 429);
+  assert.equal(parseSum('1.250+0.001', 'KWD'), 1251);
+  for (const text of ['', '+', '12+', '12++3', '-5', '--5', '5-5', '5-9', '12×', '×12', '5÷0', '1.250+3', '12+abc', '12+3)', '2^3', '1e3+1', '1e13×100', '5×-2', '12+0'])
+    assert.equal(parseSum(text, 'INR'), null, text);
 });
