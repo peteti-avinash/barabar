@@ -75,8 +75,8 @@ export function repeated(events, today) {
   const found = new Map();
   for (const { k, e: rule, v, w } of latestEvents(events)) {
     if (k !== 'r') continue;
-    for (const { date, version: { n, a, p, s } } of dueDates(v, today)) {
-      found.set(repeatId(rule, date), { rule, value: { n, a, d: date, p, s }, w });
+    for (const { date, version: { n, a, p, s, c } } of dueDates(v, today)) {
+      found.set(repeatId(rule, date), { rule, value: { n, a, d: date, p, s, ...(c && { c }) }, w });
     }
   }
   return found;
@@ -91,7 +91,7 @@ export function readGroup(events, today = '') {
   const due = repeated(events, today);
   const add = (id, v, w) => group.expenses.push({
     id, title: v.n, amount: v.a, date: v.d, paid: v.p, split: v.s,
-    repayment: !!v.r, changed: w, ...(v.o && { original: v.o }), ...(due.has(id) && { rule: due.get(id).rule })
+    repayment: !!v.r, changed: w, ...(v.o && { original: v.o }), ...(v.i && { items: v.i }), ...(v.c && { category: v.c }), ...(due.has(id) && { rule: due.get(id).rule })
   });
   const stored = new Set();
   for (const { k, e, v, w } of latestEvents(events)) {
@@ -165,6 +165,21 @@ export function fromOriginal({ c, a, r, i }, { id, currency, paid, split }) {
     s: exact ? { m: 'ex', v: inProportion(split.v) } : split,
     o: { c, a, r, ...(i && { i: 1 }), ...(several && { p: paid }), ...(exact && { v: split.v }) }
   };
+}
+
+/**
+ * What each person owes for a bill with items, each a name, an amount and the
+ * people who shared it. Tax and tip on top, or a discount, go to everybody in
+ * proportion to what they had. The result is stored as exact amounts next to
+ * the items, and every phone checks that it gets the same.
+ */
+export function splitItems(total, items, seed) {
+  const had = {};
+  items.forEach(([, amount, who], n) => {
+    const equally = { m: 'eq', v: Object.fromEntries(who.map((id) => [id, 1])) };
+    for (const [id, part] of splitAmount(amount, equally, seed + n)) if (part) had[id] = (had[id] ?? 0) + part;
+  });
+  return sorted([...splitAmount(total, { m: 'sh', v: had }, seed)].filter(([, n]) => n > 0));
 }
 
 /** Above zero: gets money back. Below zero: owes. Adds up to exactly zero. */
@@ -259,6 +274,19 @@ function cleanOriginal(o, { a, p, s }, { id, currency }) {
   return same ? again.o : null;
 }
 
+export const MAX_ITEMS = 200;
+function cleanItems(items) {
+  if (!Array.isArray(items) || !items.length || items.length > MAX_ITEMS) return null;
+  const clean = items.map((item) => {
+    if (!Array.isArray(item)) return null;
+    const [name, amount, who] = item;
+    if (typeof name !== 'string' || name.length > 60 || !isWhole(amount, MAX_AMOUNT)) return null;
+    if (!Array.isArray(who) || !who.length || who.length > 200 || !who.every((id) => isId(id, ID.item))) return null;
+    return new Set(who).size === who.length ? [name, amount, [...who].sort()] : null;
+  });
+  return clean.includes(null) ? null : clean;
+}
+
 function cleanExpense(v, about) {
   if (!isRecord(v) || !isText(v.n, 120) || !isWhole(v.a, MAX_AMOUNT) || !isDate(v.d)) return null;
   if (!isRecord(v.s) || !['eq', 'sh', 'ex'].includes(v.s.m)) return null;
@@ -271,6 +299,16 @@ function cleanExpense(v, about) {
   if (v.o !== undefined) {
     clean.o = v.r || !about.currency ? null : cleanOriginal(v.o, clean, about);
     if (!clean.o) return null;
+  }
+  if (v.i !== undefined) {
+    // The split has to be what the items come to, in the currency of the bill.
+    const [total, parts] = clean.o ? [clean.o.a, clean.o.v] : [clean.a, clean.s.v];
+    clean.i = v.r || !about.id || clean.s.m !== 'ex' ? null : cleanItems(v.i);
+    if (!clean.i || JSON.stringify(splitItems(total, clean.i, about.id)) !== JSON.stringify(parts)) return null;
+  }
+  if (v.c !== undefined) {
+    if (v.r || typeof v.c !== 'string' || !/^[a-z]{1,12}$/.test(v.c)) return null;
+    clean.c = v.c;
   }
   return clean;
 }

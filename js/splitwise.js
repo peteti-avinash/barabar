@@ -8,6 +8,7 @@
 // the row changed that person's balance. Who paid is worked out from them, so
 // that every balance ends up the same as in Splitwise.
 
+import { guessCategory } from './categories.js';
 import { ReadError } from './codec.js';
 import { cleanEvent, ID, isDate, makeEvent, newId, splitAmount } from './core.js';
 import { CURRENCIES, decimalsOf, MAX_AMOUNT, parseAmount } from './money.js';
@@ -18,6 +19,17 @@ const MAX_PEOPLE = 100;
 // Splitwise writes the category in the language of the account. A payment in
 // another language comes in as an ordinary entry, with the same balances.
 const PAYMENT = ['payment', 'zahlung'];
+// Only the clear ones, in English. The others are worked out from the title.
+const CATEGORY = new Map(Object.entries({
+  food: 'Dining out,Food and drink,Liquor',
+  groceries: 'Groceries',
+  home: 'Rent,Mortgage,Utilities,Cleaning,Electricity,Heat/gas,Trash,TV/Phone/Internet,Water,Household supplies,Furniture,Maintenance,Services',
+  travel: 'Transportation,Bicycle,Bus/train,Car,Gas/fuel,Parking,Plane,Taxi',
+  stay: 'Hotel',
+  fun: 'Entertainment,Games,Movies,Music,Sports',
+  shopping: 'Clothing,Electronics,Gifts',
+  health: 'Medical expenses'
+}).flatMap(([code, names]) => names.toLowerCase().split(',').map((name) => [name, code])));
 export const OUTSIDER = 'Not in the file';
 
 const sum = (numbers) => numbers.reduce((a, b) => a + b, 0);
@@ -141,7 +153,7 @@ export function readSplitwise(text) {
       part.slack += Math.abs(off);
     }
     if (nets.every((n) => !n)) part.skipped++;
-    else part.entries.push({ line, date, cost, nets, title: shorten(cells[1], 120) || 'Expense', payment: PAYMENT.includes(cells[2].trim().toLowerCase()) });
+    else part.entries.push({ line, date, cost, nets, title: shorten(cells[1], 120) || 'Expense', category: CATEGORY.get(cells[2].trim().toLowerCase()), payment: PAYMENT.includes(cells[2].trim().toLowerCase()) });
   }
 
   return {
@@ -155,7 +167,7 @@ export function readSplitwise(text) {
 }
 
 /** The entry that changes everybody's balance by exactly `nets`. */
-function toValue({ title, date, cost, nets, payment }, ids, id) {
+function toValue({ title, date, cost, nets, category, payment }, ids, id) {
   const gave = ids.filter((_, n) => nets[n] > 0);
   const lent = sum(nets.filter((n) => n > 0));
   // What the cost leaves after the others' parts is what the payers used
@@ -172,6 +184,7 @@ function toValue({ title, date, cost, nets, payment }, ids, id) {
   const users = Object.keys(shares);
   const value = { n: title, a: amount, d: date, p: paid };
   if (payment && gave.length === 1 && users.length === 1) return { ...value, s: { m: 'ex', v: shares }, r: 1 };
+  if (category && category !== guessCategory(title)) value.c = category;
   const alike = { m: 'eq', v: Object.fromEntries(users.map((p) => [p, 1])) };
   return { ...value, s: isSplit(amount, alike, id, shares) ? alike : { m: 'ex', v: shares } };
 }

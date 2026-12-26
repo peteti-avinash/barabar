@@ -157,3 +157,11 @@ test('entries of one day stay in the order of the file', () => {
   const rows = ['One', 'Two', 'Three'].map((t) => `2026-12-01,${t},Food,90.00,INR,60.00,-30.00,-30.00`);
   assert.deepEqual(build(read(...rows).parts[0]).group.expenses.map((x) => x.title), ['Three', 'Two', 'One']);
 });
+
+test('the category comes along when the title does not already say it', () => {
+  assert.equal(only('2026-12-01,Lunch,Dining out,900.00,INR,600.00,-300.00,-300.00').category, undefined);
+  assert.equal(only('2026-12-01,Shanti,Dining out,900.00,INR,600.00,-300.00,-300.00').category, 'food');
+  assert.equal(only('2026-12-01,January,TV/Phone/Internet,900.00,INR,600.00,-300.00,-300.00').category, 'home');
+  assert.equal(only('2026-12-01,Shanti,General,900.00,INR,600.00,-300.00,-300.00').category, undefined);
+  assert.equal(only('2026-12-01,Ravi paid Asha,Payment,300.00,INR,-300.00,300.00,0.00').category, undefined);
+});

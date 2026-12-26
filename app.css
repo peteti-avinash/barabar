@@ -72,6 +72,29 @@ form { display: grid; gap: 18px; }
 .even { color: var(--soft); }
 .cover .gets, .cover .owes, .cover .even { color: #fff; }
 
+
+/* Totals */
+.spent { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: 10px 14px; border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); color: inherit; text-decoration: none; font-variant-numeric: tabular-nums; }
+.spent span:last-child { color: var(--action); font-weight: 600; font-size: .875rem; grid-column: 1; }
+.spent strong { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: 1.25rem; }
+.totals { display: grid; gap: 20px; }
+.figures { display: flex; flex-wrap: wrap; gap: 14px 32px; font-variant-numeric: tabular-nums; }
+.figures li { display: grid; }
+.figures strong { font-size: 1.5rem; line-height: 1.3; }
+.categories { display: grid; gap: 6px; font-variant-numeric: tabular-nums; }
+.categories summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; list-style: none; }
+.categories summary::-webkit-details-marker { display: none; }
+.part { position: absolute; inset: 0 auto 0 0; background: var(--action); border-radius: 3px; }
+.categories .track { background: var(--rule); }
+.found { padding: 0 0 10px; font-size: .9375rem; }
+.found li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(5rem, auto); gap: 12px; align-items: baseline; }
+.found a { padding: 9px 0; overflow-wrap: anywhere; }
+.found span { text-align: right; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 0 9px 10px; text-align: right; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+th:first-child { text-align: left; padding-left: 0; }
+thead th { color: var(--soft); font-size: .875rem; }
+
 /* Buttons */
 .button, .quiet { font: inherit; font-weight: 600; min-height: 48px; padding: 11px 18px; border-radius: 8px; cursor: pointer; text-align: center; text-decoration: none; display: inline-grid; place-items: center; }
 .button { background: var(--sheet); color: var(--ink); border: 1.5px solid var(--soft); }
@@ -118,6 +141,22 @@ input::placeholder { color: var(--soft); opacity: .75; }
 .split input[type=checkbox], .split input[type=radio] { width: 22px; height: 22px; accent-color: var(--action); flex: none; }
 .split .small { width: 7rem; text-align: right; font-variant-numeric: tabular-nums; }
 .result { min-width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+
+
+/* A bill with items */
+.bill { display: grid; gap: 10px; justify-items: start; }
+.items { display: grid; gap: 14px; width: 100%; }
+.items > li { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); min-width: 0; }
+.item { display: grid; grid-template-columns: minmax(0, 1fr) clamp(4.5rem, 26vw, 6.5rem) 44px; gap: 8px; }
+.item .small { text-align: right; font-variant-numeric: tabular-nums; }
+.item .quiet { font-size: 1.5rem; line-height: 1; padding: 0; color: var(--soft); }
+.chips { position: relative; display: flex; flex-wrap: wrap; gap: 8px; }
+.chips input { position: absolute; opacity: 0; pointer-events: none; }
+.chip, .chips label { font: inherit; font-size: .9375rem; font-weight: 500; min-height: 44px; max-width: 100%; padding: 9px 14px; border: 1.5px solid var(--soft); border-radius: 22px; background: var(--sheet); color: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.chip { border-style: dashed; }
+.chips input:checked + label { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.chips input:focus-visible + label { outline: 3px solid var(--focus); outline-offset: 2px; }
+.split .name { flex: 1; min-width: 0; padding: 10px 0; overflow-wrap: anywhere; }
 
 /* Settle up: everyone's bar starts at the same middle line. Even = no bar. */
 .balances { display: grid; gap: 14px; }

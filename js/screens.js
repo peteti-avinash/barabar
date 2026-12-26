@@ -1,12 +1,13 @@
+import { CATEGORIES, categoryName, categoryOf, guessCategory, lastChoice, readTotals } from './categories.js';
 import {
   canUseLinks, findLinkText, fromFileText, fromLinkText, newGroupId, ReadError, toFileText, toLinkText
 } from './codec.js';
 import {
-  fromOriginal, ID, isDate, isTooFarAhead, isUpi, latestEvents, makeEvent, mergeEvents, newId, paymentId, readBalances, readGroup, repeated, repeatId, settleUp, splitAmount
+  fromOriginal, ID, isDate, isTooFarAhead, isUpi, latestEvents, makeEvent, MAX_ITEMS, mergeEvents, newId, paymentId, readBalances, readGroup, repeated, repeatId, settleUp, splitAmount, splitItems
 } from './core.js';
 import { field, h, toast, uid } from './dom.js';
 import { explain, howOften, moneyIn } from './explain.js';
-import { convert, currencyNames, parseRate, parseSum, toPlain, withCode } from './money.js';
+import { convert, currencyNames, decimalsOf, MAX_AMOUNT, parseRate, parseSum, toPlain, withCode } from './money.js';
 import { changeRule, dueDates, EARLIEST, HOW_OFTEN, MAX_VERSIONS, nextDue } from './repeat.js';
 import { OUTSIDER, readSplitwise, toEvents } from './splitwise.js';
 import { allGroups, changeGroup, getGroup, keepData, lastBackup, noteBackup } from './store.js';
@@ -249,7 +250,7 @@ export async function expenses(r) {
     const effect = !r.me || x.repayment ? '' : net > 0 ? `you lent ${money(net, r.currency)}`
       : net < 0 ? `your share ${money(-net, r.currency)}` : share ? 'only yours' : 'not yours';
     return [
-      isNew && h('li', { class: 'month' }, new Date(`${heading}-15T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
+      isNew && h('li', { class: 'month' }, monthName(heading)),
       h('li', {}, h('a', { href: `#/g/${r.id}/x/${x.id}`, class: x.repayment ? 'row repaid' : 'row' },
         h('span', { class: 'row-main' },
           h('strong', {}, x.repayment ? `${who} paid ${isMe(r, receiver) ? 'you' : nameOf(group, receiver)}` : x.title),
@@ -257,7 +258,9 @@ export async function expenses(r) {
         h('span', { class: 'row-side' }, h('strong', {}, money(x.amount, r.currency)), h('small', {}, effect))))
     ];
   });
+  const spent = group.expenses.reduce((sum, x) => sum + (x.repayment ? 0 : x.amount), 0);
   return groupPage(r, group, 'expenses',
+    spent > 0 && h('a', { class: 'spent', href: `#/g/${r.id}/totals` }, h('span', {}, 'Spent together'), h('strong', {}, money(spent, r.currency)), h('span', {}, 'See totals')),
     rows.length ? h('ul', { class: 'ledger' }, rows)
       : h('div', { class: 'empty' }, h('h2', {}, 'No expenses yet'), h('p', {}, 'Add the first one, then share the group so everyone has it on their phone.')),
     (rows.length > 0 || group.rules.size > 0) && h('p', { class: 'foot' },
@@ -268,7 +271,7 @@ export async function expenses(r) {
 // ---- Add or edit an expense ----
 
 const SEVERAL = 'several';
-const MODES = [['eq', 'Equally'], ['sh', 'By shares'], ['ex', 'Exact']];
+const MODES = [['eq', 'Equally'], ['sh', 'By shares'], ['ex', 'Exact'], ['it', 'By items']];
 
 export const changeRepeat = (r, ruleId) => expenseForm(r, undefined, ruleId);
 
@@ -278,7 +281,7 @@ export function expenseForm(r, itemId, ruleId) {
   if (ruleId && !rule) return page({ title: 'Stopped', back: `g/${r.id}` }, h('p', {}, 'This expense no longer repeats. ', link(`g/${r.id}/history`, 'See all changes')));
   // A change that is still to come is changed itself, not the one before it.
   const now = rule?.rule.l.at(-1);
-  const old = rule ? { title: now.n, amount: now.a, paid: now.p, split: now.s, date: now.d > today() ? now.d : rule.next }
+  const old = rule ? { title: now.n, amount: now.a, paid: now.p, split: now.s, category: now.c, date: now.d > today() ? now.d : rule.next }
     : itemId && group.expenses.find((x) => x.id === itemId);
   if (itemId && !old) return page({ title: 'Deleted', back: `g/${r.id}` }, h('p', {}, 'This entry was deleted. ', link(`g/${r.id}/history`, 'See all changes')));
   if (old?.repayment) return paymentForm(r, itemId);
@@ -287,11 +290,13 @@ export function expenseForm(r, itemId, ruleId) {
   // What was typed: in the other currency if there was one.
   const typed = old && { amount: old.original?.a ?? old.amount, currency: old.original?.c ?? r.currency,
     paid: old.original?.p ?? old.paid, split: old.original?.v ?? old.split.v };
-  const people = meFirst(r, group).filter((m) => !m.hidden || typed?.split[m.id] || typed?.paid[m.id]);
+  const people = meFirst(r, group).filter((m) => !m.hidden || typed?.split[m.id] || typed?.paid[m.id] || old?.items?.some(([, , who]) => who.includes(m.id)));
   const name = (m) => (isMe(r, m.id) ? `${m.name} (you)` : m.name);
 
+  // A total that was only the items added up is left out, so that it follows them.
+  const addedUp = !!old?.items && old.items.reduce((sum, [, n]) => sum + n, 0) === typed.amount;
   const amount = field('Amount', h('input', { class: 'amount', inputmode: 'decimal', autocomplete: 'off', placeholder: '0',
-    value: old ? toPlain(typed.amount, typed.currency) : '', 'data-focus': !old, oninput: () => update() }));
+    value: old && !addedUp ? toPlain(typed.amount, typed.currency) : '', 'data-focus': !old, oninput: () => update() }));
 
   let foreign = !!old?.original;
   let inverse = !!old?.original?.i;
@@ -319,7 +324,7 @@ export function expenseForm(r, itemId, ruleId) {
     return typedRate ? convert(total, typedIn(), r.currency, typedRate, inverse) : null;
   };
 
-  const title = field('What was it for?', h('input', { maxlength: 120, autocomplete: 'off', placeholder: 'Dinner', value: old?.title ?? '' }));
+  const title = field('What was it for?', h('input', { maxlength: 120, autocomplete: 'off', placeholder: 'Dinner', value: old?.title ?? '', oninput: () => suggestCategory() }));
   const payer = field('Who paid?', h('select', {}, people.map((m) => h('option', { value: m.id }, name(m)))));
   if (people.length > 1) payer.input.append(h('option', { value: SEVERAL }, 'Several people'));
   const payers = people.map((m) => m.id).filter((p) => typed?.paid[p]);
@@ -329,15 +334,24 @@ export function expenseForm(r, itemId, ruleId) {
     HOW_OFTEN.map(([value, text]) => h('option', { value }, text)),
     rule && !HOW_OFTEN.some(([value]) => value === now.q) && h('option', { value: now.q }, howOften(now.q))));
   if (rule) often.input.value = now.q;
+
+  // Follows the title until somebody chooses.
+  let chosen = old?.category;
+  const category = field('Category', h('select', { onchange: (e) => { chosen = e.target.value; } }, CATEGORIES.map(([value, text]) => h('option', { value }, text))));
+  const suggested = (what) => chosen ?? (old ? undefined : lastChoice(group.expenses, what)) ?? guessCategory(what);
+  const suggestCategory = () => { category.input.value = categoryOf({ category: suggested(title.input.value) }); };
+  suggestCategory();
+  /** Nothing when it is clear from the title, so that older versions can still open the group. */
+  const chosenCategory = (what) => (suggested(what) === guessCategory(what) ? {} : { c: suggested(what) });
   const mayRepeat = !itemId;
   /** The last date that has come already. Changes only count after it. */
   const past = rule && dueDates(group.rules.get(ruleId), today()).at(-1)?.date;
 
-  let mode = old?.split.m ?? 'eq';
+  let mode = old?.items ? 'it' : old?.split.m ?? 'eq';
   const values = {
     eq: new Map(people.map((m) => [m.id, old?.split.m === 'eq' ? !!old.split.v[m.id] : old ? true : !m.hidden])),
     sh: new Map(people.map((m) => [m.id, old?.split.m === 'sh' ? String(old.split.v[m.id] ?? 0) : '1'])),
-    ex: new Map(people.map((m) => [m.id, old?.split.m === 'ex' && typed.split[m.id] ? toPlain(typed.split[m.id], typed.currency) : '']))
+    ex: new Map(people.map((m) => [m.id, old?.split.m === 'ex' && !old.items && typed.split[m.id] ? toPlain(typed.split[m.id], typed.currency) : '']))
   };
 
   const paidBy = new Map(people.map((m) => [m.id, payers.length > 1 && typed.paid[m.id] ? toPlain(typed.paid[m.id], typed.currency) : '']));
@@ -351,11 +365,63 @@ export function expenseForm(r, itemId, ruleId) {
   payer.input.addEventListener('change', () => update());
 
   const rows = h('ul', { class: 'split' });
+  const emptyItem = () => ({ name: '', price: '', who: new Set() });
+  const items = old?.items?.map(([n, a, who]) => ({ name: n, price: toPlain(a, typed.currency), who: new Set(who) })) ?? [emptyItem()];
+  const itemRows = h('ul', { class: 'items' });
+  const itemBox = h('div', { class: 'bill' }, itemRows, button('Add item', () => {
+    items.push(emptyItem());
+    drawItems();
+    itemRows.lastChild.querySelector('input').focus();
+  }));
+  const itemName = (item, n) => item.name.trim() || `item ${n + 1}`;
+
+  function drawItems() {
+    itemRows.replaceChildren(...items.map((item, n) => {
+      const price = h('input', { inputmode: 'decimal', class: 'small', autocomplete: 'off', placeholder: '0', 'aria-label': `Price of item ${n + 1}`, value: item.price,
+        oninput: (e) => { item.price = e.target.value; update(); } });
+      const who = people.map((m) => {
+        const inputId = uid();
+        const box = h('input', { type: 'checkbox', id: inputId, checked: item.who.has(m.id),
+          onchange: (e) => { item.who[e.target.checked ? 'add' : 'delete'](m.id); update(); } });
+        return { id: m.id, box, el: [box, h('label', { for: inputId }, m.name)] };
+      });
+      const everyone = button('Everyone', () => {
+        const here = who.filter(({ id: m }) => !group.members.get(m).hidden);
+        const all = here.every(({ box }) => box.checked);
+        for (const { id: m, box } of here) {
+          box.checked = !all;
+          item.who[all ? 'delete' : 'add'](m);
+        }
+        update();
+      }, 'chip');
+      return h('li', {},
+        h('div', { class: 'item' },
+          h('input', { maxlength: 60, autocomplete: 'off', placeholder: `Item ${n + 1}`, 'aria-label': `Name of item ${n + 1}`, value: item.name, oninput: (e) => { item.name = e.target.value; update(); } }),
+          price,
+          button('×', () => {
+            items.splice(n, 1);
+            if (!items.length) items.push(emptyItem());
+            drawItems();
+            itemRows.children[Math.min(n, items.length - 1)].querySelector('input').focus();
+          }, 'quiet', { 'aria-label': `Remove item ${n + 1}` })),
+        h('div', { class: 'chips', role: 'group', 'aria-label': `Who had item ${n + 1}?` }, people.length > 2 && everyone, who.map(({ el }) => el)));
+    }));
+    update();
+  }
   const splitNote = h('p', { class: 'note', role: 'status' });
   let shares = new Map();
 
   function drawRows() {
     shares = new Map();
+    itemBox.hidden = mode !== 'it';
+    if (mode === 'it') {
+      rows.replaceChildren(...people.map((m) => {
+        const result = h('span', { class: 'result' });
+        shares.set(m.id, result);
+        return h('li', {}, h('span', { class: 'name' }, name(m)), result);
+      }));
+      return drawItems();
+    }
     rows.replaceChildren(...people.map((m) => {
       const inputId = uid();
       const result = h('span', { class: 'result' });
@@ -385,8 +451,34 @@ export function expenseForm(r, itemId, ruleId) {
     return { v };
   }
 
+  /** The items that were filled in. A row that is still empty doesn't count. */
+  const filled = () => items.map((item, row) => ({ ...item, row, label: itemName(item, row), n: parseSum(item.price, typedIn()) }))
+    .filter(({ name: text, price, who }) => text.trim() || price.trim() || who.size);
+  const itemsTotal = () => filled().reduce((sum, { n }) => sum + (n ?? 0), 0);
+  /** Without a typed amount, a bill comes to what its items add up to. */
+  const readAmount = () => {
+    const text = amount.input.value.trim();
+    return !text && mode === 'it' ? itemsTotal() <= MAX_AMOUNT && itemsTotal() : parseSum(text, typedIn());
+  };
+
+  function readItems(total) {
+    const lines = filled();
+    if (!lines.length) return { reason: 'Write down what was on the bill.' };
+    if (lines.length > MAX_ITEMS) return { reason: `One bill can have ${MAX_ITEMS} items. Put the others in another expense.` };
+    for (const { row, label, n, who } of lines) {
+      if (!n) return { reason: `Write the price of ${label}.`, wrong: itemRows.children[row].querySelector('.small') };
+      if (!who.size) return { reason: `Choose who had ${label}.`, wrong: itemRows.children[row].querySelector('.chips input') };
+    }
+    const list = lines.map(({ name: text, n, who }) => [text.trim(), n, [...who].sort()]);
+    const extra = total ? total - itemsTotal() : 0;
+    const note = !extra ? '' : extra > 0 ? `${show(extra)} more than the items, such as tax or a tip. Everybody pays a part of it that fits what they had.`
+      : `${show(-extra)} less than the items. This counts as a discount for everybody.`;
+    return { v: total ? splitItems(total, list, id) : {}, items: list, note };
+  }
+
   /** The split as it would be saved, or the reason why it can't be. */
   function readSplit(total) {
+    if (mode === 'it') return readItems(total);
     const none = 'Choose at least one person to split it with.';
     if (mode === 'ex') return readExact(values.ex, total, none);
     const v = {};
@@ -403,13 +495,14 @@ export function expenseForm(r, itemId, ruleId) {
 
   function update() {
     const text = amount.input.value.trim();
-    const total = parseSum(text, typedIn());
+    const total = readAmount();
     const worth = worthOf(total);
     const wrong = !!text && !total && !isUnfinished(text);
-    amount.say(total ? `${show(total)}${foreign && worth ? ` = ${money(worth, r.currency)}` : ''}` : wrong ? 'Check this amount.' : undefined, wrong);
+    amount.say(total ? `${show(total)}${foreign && worth ? ` = ${money(worth, r.currency)}` : ''}${text ? '' : ', the items added up'}` : wrong ? 'Check this amount.' : undefined, wrong);
     // Rates change, so somebody has to look at every expense in another currency.
-    often.el.hidden = !mayRepeat || foreign;
+    often.el.hidden = !mayRepeat || foreign || mode === 'it';
     toggle.hidden = repeats();
+    picker.querySelectorAll('[value=it], [data-mode=it]').forEach((el) => { el.hidden = repeats(); });
     date.el.querySelector('label').textContent = rule ? 'Changes from' : repeats() ? 'First date' : 'Date';
     const valid = isDate(date.input.value);
     const after = repeats() && valid && nextDue({ l: [timed({}).l.at(-1)] }, date.input.value).date;
@@ -424,17 +517,19 @@ export function expenseForm(r, itemId, ruleId) {
     turn.textContent = `Type 1 ${other} in ${one} instead`;
     const oddRate = !!rate.input.value.trim() && !parseRate(rate.input.value);
     rate.say(oddRate ? 'Check this rate.' : undefined, oddRate);
-    const { v, reason } = readSplit(total);
-    const parts = v && worth && !reason ? splitAmount(worth, { m: mode, v }, repeats() ? repeatId(id, date.input.value) : id) : new Map();
-    for (const [person, el] of shares) el.textContent = parts.has(person) ? money(parts.get(person), r.currency) : '';
-    splitNote.textContent = reason ?? '';
+    const { v, reason, note } = readSplit(total);
+    // Items are shown the way the bill has them, the other splits in the group's currency.
+    const parts = !v || !worth || reason ? new Map() : mode === 'it' ? new Map(Object.entries(v))
+      : splitAmount(worth, { m: mode, v }, repeats() ? repeatId(id, date.input.value) : id);
+    for (const [person, el] of shares) el.textContent = !parts.has(person) ? '' : mode === 'it' ? show(parts.get(person)) : money(parts.get(person), r.currency);
+    splitNote.textContent = reason ?? note ?? '';
     splitNote.className = 'note';
     payerBox.hidden = payer.input.value !== SEVERAL;
     payerNote.textContent = payerBox.hidden ? '' : readPaid(total).reason ?? '';
     payerNote.className = 'note';
   }
 
-  const repeats = () => mayRepeat && !foreign && !!often.input.value;
+  const repeats = () => mayRepeat && !foreign && mode !== 'it' && !!often.input.value;
   /** The rule with these costs, from the date in the form. */
   const timed = (costs) => {
     const version = { ...costs, d: date.input.value, q: often.input.value };
@@ -447,12 +542,18 @@ export function expenseForm(r, itemId, ruleId) {
 
   const picker = h('div', { class: 'modes' }, MODES.map(([value, text]) => {
     const inputId = uid();
-    return [h('input', { type: 'radio', name: 'mode', id: inputId, value, checked: value === mode, onchange: () => { mode = value; drawRows(); } }), h('label', { for: inputId }, text)];
+    return [h('input', { type: 'radio', name: 'mode', id: inputId, value, checked: value === mode, onchange: () => changeMode(value) }), h('label', { for: inputId, 'data-mode': value }, text)];
   }));
+
+  function changeMode(value) {
+    if (mode === 'it' && !amount.input.value.trim() && itemsTotal()) amount.input.value = toPlain(itemsTotal(), typedIn());
+    mode = value;
+    drawRows();
+  }
 
   const save = async (event) => {
     event.preventDefault();
-    const total = parseSum(amount.input.value, typedIn());
+    const total = readAmount();
     if (!total) {
       amount.say('Enter an amount, such as 250 or 99.50.', true);
       return amount.input.focus();
@@ -478,25 +579,27 @@ export function expenseForm(r, itemId, ruleId) {
       payerNote.textContent = paid.reason;
       return payerBox.querySelector('input').focus();
     }
-    const { v, reason } = readSplit(total);
+    const { v, reason, wrong, items: list } = readSplit(total);
     if (reason) {
       splitNote.className = 'problem';
       splitNote.textContent = reason;
-      return (rows.querySelector('input.small') ?? rows.querySelector('input')).focus();
+      // A long bill hides the reason, which stands below the items.
+      if (mode === 'it') toast(reason);
+      return (wrong ?? (mode === 'it' ? itemRows : rows).querySelector('input')).focus();
     }
-    const split = { m: mode, v };
+    const split = { m: list ? 'ex' : mode, v };
     const costs = foreign
       ? fromOriginal({ c: typedIn(), a: total, r: parseRate(rate.input.value), i: inverse }, { id, currency: r.currency, paid: paid.v, split })
       : { a: total, p: paid.v, s: split };
     if (repeats()) {
-      const value = timed({ n: what, a: costs.a, p: costs.p, s: costs.s });
+      const value = timed({ n: what, a: costs.a, p: costs.p, s: costs.s, ...chosenCategory(what) });
       if (value.l.length > MAX_VERSIONS) return void toast('This was changed too often. Stop it and add it again.');
       await record(r.id, { kind: 'r', id, value });
       go(rule ? `g/${r.id}/repeats` : `g/${r.id}`, true);
       if (date.input.value > today()) toast(`${what} ${rule ? 'changes' : 'starts'} on ${showDate(date.input.value)}.`);
       return;
     }
-    await record(r.id, { kind: 'x', id, value: { n: what, a: costs.a, d: date.input.value, p: costs.p, s: costs.s, ...(costs.o && { o: costs.o }) } });
+    await record(r.id, { kind: 'x', id, value: { n: what, a: costs.a, d: date.input.value, p: costs.p, s: costs.s, ...(costs.o && { o: costs.o }), ...(list && { i: list }), ...chosenCategory(what) } });
     go(`g/${r.id}`, true);
   };
 
@@ -505,7 +608,7 @@ export function expenseForm(r, itemId, ruleId) {
     old?.rule && h('p', { class: 'hint' }, 'This expense repeats. Here you change only this one. ', running(group).some((x) => x.id === old.rule) && link(`g/${r.id}/repeats`, 'Change or stop the others')),
     rule && h('p', { class: 'hint' }, 'Expenses before the date below stay as they are.'),
     h('form', { onsubmit: save, novalidate: true }, h('div', { class: 'cost' }, amount.el, h('div', { class: 'tools' }, signs(amount.input), toggle), abroad), title.el, h('div', { class: 'pair' }, payer.el, date.el), payerBox,
-      h('fieldset', {}, h('legend', {}, 'Split'), picker, rows, splitNote), often.el,
+      h('fieldset', {}, h('legend', {}, 'Split'), picker, itemBox, rows, splitNote), h('div', { class: 'pair' }, category.el, often.el),
       h('button', { class: 'button main' }, old ? 'Save changes' : 'Add expense'),
       old && !rule && deleteButton(r, id)));
 }
@@ -535,7 +638,7 @@ function deleteButton(r, id) {
   }, 'quiet danger');
 }
 
-const toValue = (x) => ({ n: x.title, a: x.amount, d: x.date, p: x.paid, s: x.split, ...(x.repayment && { r: 1 }), ...(x.original && { o: x.original }) });
+const toValue = (x) => ({ n: x.title, a: x.amount, d: x.date, p: x.paid, s: x.split, ...(x.repayment && { r: 1 }), ...(x.original && { o: x.original }), ...(x.items && { i: x.items }), ...(x.category && { c: x.category }) });
 const payment = (from, to, amount, date) => ({ n: 'Payment', a: amount, d: date, p: { [from]: amount }, s: { m: 'ex', v: { [to]: amount } }, r: 1 });
 
 // ---- Expenses that repeat ----
@@ -567,6 +670,50 @@ export function repeats(r) {
   return page({ title: 'Repeating expenses', back: `g/${r.id}` },
     h('p', {}, 'These are added by themselves on every phone that has this group. You only need to send the group again after you change or stop one.'),
     cards.length ? h('ul', { class: 'payments' }, cards) : h('p', {}, 'Nothing repeats now. To start one, add an expense and choose how often it repeats.'));
+}
+
+// ---- Totals ----
+
+const monthName = (month) => new Date(`${month}-15T12:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+const monthsBetween = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7)) + 1;
+
+export function totals(r) {
+  const group = readNow(r);
+  const spent = group.expenses.filter((x) => !x.repayment);
+  const months = [...new Set(spent.map((x) => x.date.slice(0, 7)))];
+  const show = (n) => money(n, r.currency);
+  const body = h('div', { class: 'totals' });
+  const time = field('Time', h('select', { onchange: () => draw() }, h('option', { value: '' }, 'Everything'),
+    months.map((month) => h('option', { value: month }, monthName(month)))));
+
+  function draw() {
+    const month = time.input.value;
+    const { total, people: each, categories } = readTotals(spent.filter((x) => x.date.startsWith(month)));
+    const span = month ? 1 : monthsBetween(months.at(-1), months[0]);
+    const mine = each.get(r.me)?.share ?? 0;
+    const figure = (label, n) => h('li', {}, h('span', {}, label), h('strong', {}, show(n)), span > 1 && h('small', {}, `about ${show(roundTo(n / span))} a month`));
+    body.replaceChildren(
+      h('ul', { class: 'figures' }, figure('Spent together', total), r.me && figure('Your share', mine)),
+      h('h2', {}, 'By category'),
+      h('ul', { class: 'categories' }, categories.map(({ code, total: n, shares, expenses: list }) => {
+        const bar = h('span', { class: 'part' });
+        bar.style.width = `${(n / categories[0].total) * 100}%`;
+        return h('li', {}, h('details', {},
+          h('summary', {}, h('span', { class: 'who' }, categoryName(code)), h('strong', {}, show(n)),
+            h('span', { class: 'track', 'aria-hidden': 'true' }, bar),
+            r.me && h('small', {}, shares.get(r.me) ? `your share ${show(shares.get(r.me))}` : 'not yours')),
+          h('ul', { class: 'found' }, list.map((x) => h('li', {}, link(`g/${r.id}/x/${x.id}`, x.title), h('span', {}, showDate(x.date)), h('span', {}, show(x.amount)))))));
+      })),
+      h('h2', {}, 'By person'),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, 'Paid'), h('th', { scope: 'col' }, 'Share'))),
+        h('tbody', {}, meFirst(r, group).filter((m) => each.has(m.id)).map((m) => h('tr', {},
+          h('th', { scope: 'row' }, nameOrYou(r, group, m.id)), h('td', {}, show(each.get(m.id).paid)), h('td', {}, show(each.get(m.id).share)))))));
+  }
+  const roundTo = (n) => Math.round(n / 10 ** decimalsOf(r.currency)) * 10 ** decimalsOf(r.currency);
+  if (spent.length) draw();
+  return page({ title: 'Totals', back: `g/${r.id}` },
+    spent.length ? [months.length > 1 && time.el, body, h('p', { class: 'note' }, 'Payments between people are not counted. To move an expense to another category, open it and choose one.')]
+      : h('p', {}, 'Nothing was spent yet.'));
 }
 
 // ---- Settle up ----

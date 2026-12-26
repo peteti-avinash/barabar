@@ -1,6 +1,7 @@
 // Puts a change into words. It names everything that is different, because
 // this is what people read before they accept changes from somebody else.
 
+import { categoryName, guessCategory } from './categories.js';
 import { formatMoney, withCode } from './money.js';
 import { HOW_OFTEN } from './repeat.js';
 
@@ -25,7 +26,11 @@ function words({ nameOf, money, currency }) {
   };
   const title = (v) => (v.r ? `${list(names(v.p))} paid ${list(names(v.s.v))} ${money(v.a)}` : `${v.n}, ${money(v.a)}`);
   const original = ({ o }) => o && `${withCode(o.a, o.c)} at ${rateText(o, currency)}`;
-  return { payers, split, title, original };
+  const items = (v) => v.i?.map(([name, n, who], at) =>
+    `${name || `item ${at + 1}`} ${v.o ? withCode(n, v.o.c) : money(n)} for ${list(who.map(nameOf).sort())}`).join('; ');
+  // Without a choice it follows the title, which has a line of its own.
+  const category = (v, other) => (v.c || other?.c) && categoryName(v.c ?? guessCategory(v.n));
+  return { payers, split, title, original, items, category };
 }
 
 const arrow = (label, before, after) => (before === after ? null : `${label}${before || 'none'} → ${after || 'none'}`);
@@ -53,7 +58,7 @@ export function explain(event, before, options) {
   }
 
   if (k === 'r') {
-    const line = (x) => `from ${x.d}: ${say.title(x)}, ${howOften(x.q).toLowerCase()}, paid by ${say.payers(x)}, split ${say.split(x.s)}${x.j ? `, on day ${x.j} in longer months` : ''}`;
+    const line = (x) => `from ${x.d}: ${say.title(x)}, ${howOften(x.q).toLowerCase()}, paid by ${say.payers(x)}, split ${say.split(x.s)}${x.j ? `, on day ${x.j} in longer months` : ''}${x.c ? `, category ${categoryName(x.c)}` : ''}`;
     const lines = (rule) => rule.l.map(line);
     const now = lines(v);
     const old = before ? lines(before) : [];
@@ -69,7 +74,7 @@ export function explain(event, before, options) {
 
   if (!v) return { headline: `Deleted: ${before ? say.title(before) : 'an entry'}`, details: [] };
   if (!before) {
-    return { headline: `New: ${say.title(v)}`, details: v.r ? [v.d] : [`paid by ${say.payers(v)}, split ${say.split(v.s)}, ${v.d}`, say.original(v)].filter(Boolean) };
+    return { headline: `New: ${say.title(v)}`, details: v.r ? [v.d] : [`paid by ${say.payers(v)}, split ${say.split(v.s)}, ${v.d}`, v.i && `items: ${say.items(v)}`, say.original(v), v.c && `category ${say.category(v)}`].filter(Boolean) };
   }
   const details = v.r && before.r
     ? [arrow('', say.title(before), say.title(v))]
@@ -78,7 +83,9 @@ export function explain(event, before, options) {
         arrow('amount ', options.money(before.a), options.money(v.a)),
         arrow('other currency ', say.original(before), say.original(v)),
         arrow('paid by ', say.payers(before), say.payers(v)),
-        arrow('split ', say.split(before.s), say.split(v.s))
+        arrow('split ', say.split(before.s), say.split(v.s)),
+        arrow('items: ', say.items(before), say.items(v)),
+        arrow('category ', say.category(before, v), say.category(v, before))
       ];
   details.push(arrow('date ', before.d, v.d));
   return { headline: say.title(before), details: details.filter(Boolean) };

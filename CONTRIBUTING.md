@@ -15,6 +15,7 @@ npm run test:browser   # two phones in a real Chrome
 | --- | --- |
 | `js/core.js` | Changes, merging, splitting, balances, settling up |
 | `js/repeat.js` | Dates of expenses that repeat |
+| `js/categories.js` | Categories and totals |
 | `js/money.js` | Reading and writing amounts |
 | `js/codec.js` | Links and files, and checking what comes in |
 | `js/splitwise.js` | Reading a Splitwise export |

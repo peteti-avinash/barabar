@@ -5,9 +5,10 @@ Split group expenses offline. No account, no server, no ads, no daily limit.
 **Open it: https://peteti-avinash.github.io/barabar/** (then use "Add to Home screen" to keep it like an app)
 
 <p>
-  <img src="docs/expenses.png" width="240" alt="A list of a trip's expenses, with who paid and what you lent or owe">
-  <img src="docs/settle.png" width="240" alt="Everyone's balance as a bar, and the payments that make it even">
-  <img src="docs/add-dark.png" width="240" alt="Adding an expense in dark mode, split equally between three people">
+  <img src="docs/expenses.png" width="200" alt="A list of a trip's expenses, with who paid and what you lent or owe">
+  <img src="docs/bill.png" width="200" alt="A dinner split by the items on the bill, with who had what">
+  <img src="docs/totals.png" width="200" alt="What was spent in each category, and your share of it">
+  <img src="docs/settle.png" width="200" alt="Everyone's balance as a bar, and the payments that make it even">
 </p>
 
 *Barabar* (बराबर) means "equal" in Hindi.
@@ -15,8 +16,9 @@ Split group expenses offline. No account, no server, no ads, no daily limit.
 ## What it does
 
 - Works with no internet. Your groups stay on your phone.
-- Splits equally, by shares or by exact amounts. Several people can pay for one expense.
+- Splits equally, by shares, by exact amounts or by the items on the bill. Tax and tip are shared by what each person had. Several people can pay for one expense.
 - Rent and other costs that repeat are added by themselves, on every phone in the group.
+- Shows what you spent by category, by month and by person. The category comes from the name ("Taxi" is travel) and you can change it.
 - You can type sums like `120+35.50×2` as the amount.
 - Knows about 150 currencies. One expense can be in another currency, at the rate you type.
 - Shows the few payments that settle everything. In rupee groups a button opens your UPI app with the amount filled in.
@@ -39,7 +41,7 @@ If you want automatic sync, try [Spliit](https://github.com/spliit-app/spliit) o
 2. In Barabar, choose "Bring a group from Splitwise" and pick that file. It is read on your phone and not sent anywhere.
 3. Compare the balances, choose your name and create the group.
 
-The file doesn't say who paid when several people paid for one entry, so those amounts can differ. The balances stay the same. Categories, notes and receipts are not brought over.
+The file doesn't say who paid when several people paid for one entry, so those amounts can differ. The balances stay the same. Notes and receipts are not brought over. Refunds come in as ordinary expenses, and so do payments if your Splitwise isn't in English or German, so the totals count them as spending.
 
 ## Good to know
 

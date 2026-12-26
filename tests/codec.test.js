@@ -61,7 +61,7 @@ test('refuses the whole link when one entry is not valid', async () => {
 });
 
 test('asks for an update when the link comes from a newer version', async () => {
-  await refuses(fromLinkText(pack({ v: 5 })), 'newer');
+  await refuses(fromLinkText(pack({ v: 6 })), 'newer');
 });
 
 test('groups in an older currency still open on phones without the update', async () => {

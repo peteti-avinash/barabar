@@ -1,6 +1,6 @@
 // Decides which screen to show. Addresses after the "#":
 //   #/            all groups          #/new, #/open, #/splitwise, #/backup, #/about
-//   #/g/ID        one group           #/g/ID/settle, /add, /x/ID, /pay, /people, /share, /history, /repeats, /repeat/ID
+//   #/g/ID        one group           #/g/ID/settle, /add, /x/ID, /pay, /people, /share, /totals, /history, /repeats, /repeat/ID
 //   #g=...        a group sent by somebody else
 
 import { findLinkText } from './codec.js';
@@ -20,7 +20,7 @@ async function build() {
     const record = await getGroup(id);
     if (!record) return screens.missing();
     const make = { settle: screens.settle, add: screens.expenseForm, x: screens.expenseForm, pay: screens.paymentForm,
-      people: screens.people, share: screens.share, history: screens.history, repeats: screens.repeats, repeat: screens.changeRepeat }[part] ?? screens.expenses;
+      people: screens.people, share: screens.share, history: screens.history, totals: screens.totals, repeats: screens.repeats, repeat: screens.changeRepeat }[part] ?? screens.expenses;
     return make(record, item);
   }
   return ({ new: screens.newGroup, open: screens.openShared, splitwise: screens.fromSplitwise, backup: screens.backup, about: screens.about }[page] ?? screens.home)();

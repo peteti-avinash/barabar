@@ -447,6 +447,182 @@ await step('sums in the amount field, also with the keys on the screen', async (
   await has(asha, 'Deleted.');
 });
 
+await step('a bill with items, tax and a guest who shared one dish', async () => {
+  const mia = await phone('Mia');
+  await click(mia, 'New group');
+  await mia.getByLabel('Group name').fill('Pune');
+  await mia.getByLabel('Your name').fill('Mia');
+  await mia.getByLabel('Friend').nth(0).fill('Dev');
+  await mia.getByLabel('Friend').nth(1).fill('Anoushka Ramachandran');
+  await click(mia, 'Create group');
+  await mia.getByRole('link', { name: 'Add expense' }).waitFor();
+  const pune = new URL(mia.url()).hash;
+  await click(mia, 'Add expense');
+  await mia.getByLabel('Repeats').waitFor();
+  await mia.getByText('By items').click();
+  assert.equal(await mia.getByLabel('Repeats').isVisible(), false);
+  await mia.getByLabel('What was it for?').fill('Dinner at Shanti');
+  assert.equal(await mia.getByLabel('Category').inputValue(), 'food');
+  const save = () => mia.locator('form').getByRole('button', { name: /Add expense|Save changes/ }).click();
+  await save();
+  await has(mia, 'Enter an amount, such as 250 or 99.50.');
+  await mia.getByLabel('Name of item 1').fill('Paneer tikka with extra butter naan');
+  await mia.getByLabel('Price of item 1').fill('2×300');
+  await has(mia, '₹600, the items added up');
+  await save();
+  await has(mia, 'Choose who had Paneer tikka with extra butter naan.');
+  assert.equal(await mia.evaluate(() => document.activeElement.closest('.chips')?.getAttribute('aria-label')), 'Who had item 1?');
+  await mia.getByRole('group', { name: 'Who had item 1?' }).getByText('Everyone').click();
+  await click(mia, 'Add item');
+  assert.equal(await mia.getByLabel('Name of item 2').evaluate((el) => document.activeElement === el), true);
+  await mia.getByLabel('Name of item 2').fill('Beer');
+  await mia.getByRole('group', { name: 'Who had item 2?' }).getByText('Dev').click();
+  await save();
+  await has(mia, 'Write the price of Beer.');
+  assert.equal(await mia.getByLabel('Price of item 2').evaluate((el) => document.activeElement === el), true);
+  await mia.getByLabel('Price of item 2').fill('200');
+  const results = async () => (await mia.locator('.split .result').allInnerTexts()).join();
+  assert.equal(await results(), '₹200,₹200,₹400');
+  await click(mia, 'Add item');
+  await mia.getByLabel('Amount').fill('880');
+  await has(mia, '₹80 more than the items, such as tax or a tip.');
+  assert.equal(await results(), '₹220,₹220,₹440');
+  await mia.getByLabel('Amount').fill('400');
+  await has(mia, '₹400 less than the items. This counts as a discount for everybody.');
+  await mia.getByLabel('Amount').fill('880');
+  await fits(mia, 'bill');
+  await save();
+  await has(mia, 'You get back ₹660');
+  await mia.getByRole('link', { name: /Dinner at Shanti/ }).click();
+  assert.equal(await mia.getByLabel('Amount').inputValue(), '880.00');
+  assert.equal(await mia.getByLabel('Name of item 2').inputValue(), 'Beer');
+  assert.equal(await results(), '₹220,₹220,₹440');
+  await mia.getByLabel('What was it for?').fill('Dinner');
+  await save();
+  await mia.getByRole('link', { name: /Dinner/ }).click();
+  await click(mia, 'Delete');
+  await click(mia, 'Undo');
+  await mia.getByRole('link', { name: /Dinner/ }).click();
+  assert.equal(await mia.getByLabel('Price of item 1').inputValue(), '600.00');
+
+  // The amount follows the items again once it is empty, also after saving.
+  await mia.getByLabel('Amount').fill('');
+  await has(mia, '₹800, the items added up');
+  await save();
+  await mia.getByRole('link', { name: /Dinner/ }).click();
+  assert.equal(await mia.getByLabel('Amount').inputValue(), '');
+  await click(mia, 'Remove item 2');
+  await has(mia, '₹600, the items added up');
+  await mia.getByText('Equally').click();
+  assert.equal(await mia.getByLabel('Amount').inputValue(), '600.00');
+  await mia.getByText('By items').click();
+  await save();
+  await has(mia, 'You get back ₹400');
+
+  const dev = await phone('Dev', { colorScheme: 'dark' });
+  await open(dev, await linkOf(mia));
+  await dev.getByLabel('Dev').check();
+  await click(dev, 'Add group to this phone');
+  await has(dev, 'You owe ₹200');
+  await dev.goto(`${base}${pune}/history`);
+  await has(dev, 'items: Paneer tikka with extra butter naan ₹600 for Anoushka Ramachandran, Dev and Mia');
+
+  await dev.goto(`${base}${pune}/add`);
+  await dev.getByText('By items').click();
+  await click(dev, 'Other currency');
+  await dev.getByLabel('1 EUR in INR').fill('100');
+  await dev.getByLabel('What was it for?').fill('Taxi and bags');
+  await dev.getByLabel('Price of item 1').fill('30');
+  await dev.getByRole('group', { name: 'Who had item 1?' }).getByText('Mia').click();
+  assert.match(await dev.locator('.split .result').last().innerText(), /^EUR\s?30$/);
+  await fits(dev, 'bill-abroad-dark');
+  await dev.locator('form').getByRole('button', { name: 'Add expense' }).click();
+  await has(dev, 'You get back ₹2,800');
+  await open(mia, await linkOf(dev));
+  await has(mia, /items: item 1 EUR\s?30 for Mia/);
+  await click(mia, 'Add this change');
+  await has(mia, 'You owe ₹2,600');
+  await dev.context().close();
+  await mia.context().close();
+});
+
+await step('categories follow the title until somebody chooses, and the totals add up', async () => {
+  const zoe = await phone('Zoe');
+  await click(zoe, 'New group');
+  await zoe.getByLabel('Group name').fill('Flat 12');
+  await zoe.getByLabel('Your name').fill('Zoe');
+  await zoe.getByLabel('Friend').nth(0).fill('Kabir');
+  await click(zoe, 'Create group');
+  await zoe.getByRole('link', { name: 'Add expense' }).waitFor();
+  const flat = new URL(zoe.url()).hash;
+  assert.equal(await zoe.locator('.spent').count(), 0);
+  const versionOf = async () => zoe.evaluate(async () => {
+    const [{ toFileText }, { getGroup }] = [await import('./js/codec.js'), await import('./js/store.js')];
+    return JSON.parse(toFileText([await getGroup(location.hash.split('/')[2])])).groups[0].v;
+  });
+  await add(zoe, '9000', 'Rent');
+  await add(zoe, '500', 'Dmart');
+  assert.equal(await versionOf(), 1);
+  await click(zoe, 'Add expense');
+  const category = zoe.getByLabel('Category');
+  assert.equal(await category.inputValue(), 'other');
+  await zoe.getByLabel('Amount').fill('300');
+  await zoe.getByLabel('What was it for?').fill('Shanti');
+  await category.selectOption({ label: 'Groceries' });
+  await zoe.getByLabel('What was it for?').fill('Shanti Stores');
+  assert.equal(await category.inputValue(), 'groceries');
+  await zoe.getByLabel('Date').fill('2026-10-05');
+  await zoe.locator('form').getByRole('button', { name: 'Add expense' }).click();
+  await zoe.getByRole('link', { name: /Shanti Stores/ }).waitFor();
+  assert.equal(await versionOf(), 5);
+  await click(zoe, 'Add expense');
+  await zoe.getByLabel('What was it for?').fill('shanti stores');
+  assert.equal(await category.inputValue(), 'groceries');
+  // Bills with items can't repeat, so only one of the two is offered.
+  await zoe.getByLabel('Repeats').selectOption({ label: 'Every month' });
+  assert.equal(await zoe.getByText('By items').isVisible(), false);
+  await zoe.getByLabel('Repeats').selectOption({ label: 'Never' });
+  await zoe.getByText('By items').click();
+  await zoe.goto(`${base}${flat}`);
+
+  await zoe.getByRole('link', { name: /Spent together/ }).click();
+  await zoe.getByRole('heading', { name: 'Totals' }).waitFor();
+  const summaries = async () => (await zoe.locator('.categories summary').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')).join(' | ');
+  assert.equal(await summaries(), 'Rent and bills ₹9,000 your share ₹4,500 | Groceries ₹800 your share ₹400');
+  await has(zoe, /about ₹[\d,]+ a month/);
+  assert.equal((await zoe.locator('tbody').innerText()).replace(/\s+/g, ' ').trim(), 'You ₹9,800 ₹4,900 Kabir ₹0 ₹4,900');
+  await zoe.locator('.categories summary').nth(1).click();
+  await fits(zoe, 'totals');
+  await zoe.getByLabel('Time').selectOption({ label: 'October 2026' });
+  assert.equal(await summaries(), 'Groceries ₹300 your share ₹150');
+  await zoe.locator('.categories summary').click();
+  await zoe.getByRole('link', { name: 'Shanti Stores' }).click();
+  await has(zoe, 'Edit expense');
+  assert.equal(await category.inputValue(), 'groceries');
+  await category.selectOption({ label: 'Free time' });
+  await click(zoe, 'Save changes');
+  await zoe.getByRole('link', { name: /Shanti Stores/ }).click();
+  assert.equal(await category.inputValue(), 'fun');
+  await zoe.goto(`${base}${flat}/history`);
+  await has(zoe, 'category Groceries → Free time');
+
+  // A choice for one expense leaves others with the same name alone.
+  await zoe.goto(`${base}${flat}`);
+  await add(zoe, '30', 'Dinner');
+  await add(zoe, '70', 'Dinner');
+  await zoe.getByRole('link', { name: /Dinner.*₹30/ }).click();
+  await category.selectOption({ label: 'Places to stay' });
+  await click(zoe, 'Save changes');
+  await zoe.getByRole('link', { name: /Dinner.*₹70/ }).click();
+  assert.equal(await category.inputValue(), 'food');
+  await zoe.getByLabel('What was it for?').fill('Dinner again');
+  await click(zoe, 'Save changes');
+  await zoe.getByRole('link', { name: /Spent together/ }).click();
+  await zoe.getByRole('heading', { name: 'Totals' }).waitFor();
+  assert.equal((await summaries()).replace(/ your share ₹\d+/g, '').includes('Eating and drinking ₹70 | Places to stay ₹30'), true, await summaries());
+  await zoe.context().close();
+});
+
 await step('a backup file restores everything on an empty phone', async () => {
   await asha.goto(`${base}#/backup`);
   const [file] = await Promise.all([asha.waitForEvent('download'), click(asha, 'Save 1 group')]);
@@ -765,11 +941,14 @@ await step('nothing overflows on a small phone with large text', async () => {
   await small.getByLabel('Asha').check();
   await click(small, 'Add group to this phone');
   await small.evaluate(() => (document.documentElement.style.fontSize = '125%'));
-  for (const part of ['', '/settle', '/people', '/add', '/share', '/history', '/pay']) {
+  for (const part of ['', '/settle', '/people', '/add', '/share', '/history', '/pay', '/totals']) {
     await small.goto(`${base}${group}${part}`);
     await small.locator('h1').waitFor();
     await small.waitForTimeout(80);
     await fits(small, `small${part.replace('/', '-')}`);
+    if (part !== '/add') continue;
+    await small.getByText('By items').click();
+    await fits(small, 'small-bill');
   }
   await small.context().close();
 });
